@@ -20,6 +20,7 @@
         :items="selectItems"
         item-title="title"
         item-value="value"
+        :menu-props="{ maxHeight: 420 }"
         label="上报成哪台设备"
         density="compact"
         hide-details

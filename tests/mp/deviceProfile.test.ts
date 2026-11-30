@@ -31,10 +31,12 @@ test('画像表：id 唯一、默认画像存在、至少覆盖 Android/iOS/Wind
   for (const p of ['android', 'ios', 'windows'] as const) {
     assert.ok(platforms.has(p), `缺少 ${p} 平台画像（用户要求"不止小米，可选多种机型"）`)
   }
-  // 用户明确要求"不止有小米"：Android 画像至少 5 个品牌/机型
+  // 用户明确要求"不止有小米，用户可以选择多种机型"（2026-11-30 又要求"添加多一些手机型号"）
   const android = DEVICE_PROFILES.filter((p) => p.platform === 'android')
-  assert.ok(android.length >= 5, `Android 画像只有 ${android.length} 个（至少 5 个才叫"可选多种机型"）`)
-  assert.ok(new Set(android.map((p) => p.brand)).size >= 4, 'Android 画像的品牌太单一')
+  const ios = DEVICE_PROFILES.filter((p) => p.platform === 'ios')
+  assert.ok(android.length >= 12, `Android 画像只有 ${android.length} 个（至少 12 个才叫"多一些机型"）`)
+  assert.ok(new Set(android.map((p) => p.brand)).size >= 8, 'Android 画像的品牌太单一')
+  assert.ok(ios.length >= 4, `iOS 画像只有 ${ios.length} 个（至少 4 个）`)
 })
 
 test('画像表：UA 与 version 必须对得上，平台标识必须与 platform 一致', () => {

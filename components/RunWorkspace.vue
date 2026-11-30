@@ -396,7 +396,7 @@
           <v-card-title class="text-subtitle-1 d-flex align-center ga-2">
             <v-icon color="secondary">mdi-chart-timeline-variant</v-icon>
             配速曲线
-            <v-chip v-if="isRealPathRun" size="x-small" variant="tonal">只影响进度动画</v-chip>
+            <v-chip v-if="isRealPathRun" size="x-small" variant="tonal">不适用</v-chip>
             <v-spacer />
             <v-btn
               v-if="!isRealPathRun"
@@ -486,8 +486,8 @@
             </div>
 
             <v-alert v-if="isRealPathRun" type="info" variant="tonal" density="compact" class="mt-3">
-              真实路径不重新生成轨迹 ⇒ 曲线形状对这次结算不生效（原始数据自带形状）；
-              这里的参数只影响页面上的进度动画。
+              真实路径不重新生成轨迹、也不做进度模拟（选定即按归档点列结算）⇒
+              曲线与抖动对这次提交<b>没有任何影响</b>：轨迹点、里程、时长都来自归档（时长可被「随机配速」覆盖）。
             </v-alert>
           </v-card-text>
         </v-card>
