@@ -30,7 +30,7 @@ import type { CreditItem } from '~/components/CreditsView.vue'
 const CREDITS: CreditItem[] = [
   { name: '@Dusktides', intro: '参与相关内部测试' },
   { name: '@TecntOvO', intro: '协助适配「研途健行」' },
-  { name: '@tiansuoli647', intro: '反馈设备口径与轨迹真实感问题，并提供改进实现（issue #21）' },
+  { name: '@tiansuoli647', intro: '反馈设备口径与轨迹真实感问题，并提供实现路径' },
 ]
 
 /** 40 条占位示例：只为演示"条目多到放不下时的片尾滚动"，不是真实的人 */
