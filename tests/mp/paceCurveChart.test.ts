@@ -1,0 +1,95 @@
+/**
+ * 配速曲线可视化数据（2026-11-30，用户口径「配速曲线可视化」）
+ *
+ * 图只是"看得见的形状"，但如果算错，用户会照着错图去选参数。钉四件事：
+ *   ① 匀速 + 无抖动 ⇒ 一条水平线（且等于基准配速）；
+ *   ② 形状方向与纯模块一致（慢启动起跑最慢、负分割单调变快……）；
+ *   ③ 阴影带（±1σ）包住中位线，宽度随 σ 增大、σ=0 时退化成一条线；
+ *   ④ 投影进 SVG：不出绘图区、纵向是"配速越大越靠上"。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  PACE_CHART_FALLBACK_SEC_PER_KM,
+  buildPaceCurveSeries,
+  projectPaceSeries,
+} from '../../utils/mp/paceCurveChart.ts'
+import { PACE_CURVES } from '../../utils/mp/paceCurve.ts'
+
+test('匀速 + 无抖动 ⇒ 水平线，且等于基准配速', () => {
+  const s = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'flat', depth: 0.1, jitter: 0 })
+  assert.equal(s.points.length, 81)
+  for (const p of s.points) {
+    assert.ok(Math.abs(p.paceSecPerKm - 360) < 1e-6, `匀速应恒为 360，实际 ${p.paceSecPerKm}`)
+    assert.ok(Math.abs(p.fastSecPerKm - p.paceSecPerKm) < 1e-6, 'σ=0 时阴影带应退化成线')
+    assert.ok(Math.abs(p.slowSecPerKm - p.paceSecPerKm) < 1e-6)
+  }
+  assert.ok(s.spreadPct < 1e-6, '匀速的幅度应为 0')
+  assert.equal(s.startSecPerKm, 360)
+  assert.equal(s.endSecPerKm, 360)
+})
+
+test('形状方向：慢启动起跑最慢、负分割单调变快、正分割单调变慢、中段加速中点最快', () => {
+  const warm = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'warmup', depth: 0.12 })
+  assert.ok(warm.startSecPerKm > warm.endSecPerKm, `慢启动：起跑 ${warm.startSecPerKm.toFixed(1)} 应慢于终点 ${warm.endSecPerKm.toFixed(1)}`)
+
+  const neg = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'negative', depth: 0.12 })
+  for (let i = 1; i < neg.points.length; i++) {
+    assert.ok(neg.points[i]!.paceSecPerKm <= neg.points[i - 1]!.paceSecPerKm + 1e-6, '负分割应单调变快（配速数值单调减小）')
+  }
+
+  const pos = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'positive', depth: 0.12 })
+  for (let i = 1; i < pos.points.length; i++) {
+    assert.ok(pos.points[i]!.paceSecPerKm >= pos.points[i - 1]!.paceSecPerKm - 1e-6, '正分割应单调变慢')
+  }
+
+  const surge = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'surge', depth: 0.12 })
+  assert.ok(surge.midSecPerKm < surge.startSecPerKm, '中段加速：中点应比起跑快')
+  assert.ok(surge.midSecPerKm < surge.endSecPerKm, '中段加速：中点应比终点快')
+})
+
+test('阴影带：包住中位线，宽度随 σ 增大；σ 越界被夹紧', () => {
+  for (const curve of PACE_CURVES.map((c) => c.id)) {
+    const s = buildPaceCurveSeries({ baseSecPerKm: 360, curve, depth: 0.1, jitter: 0.1 })
+    for (const p of s.points) {
+      assert.ok(p.fastSecPerKm <= p.paceSecPerKm + 1e-6, `${curve}: 快边界应 ≤ 中位线`)
+      assert.ok(p.slowSecPerKm >= p.paceSecPerKm - 1e-6, `${curve}: 慢边界应 ≥ 中位线`)
+    }
+  }
+  const thin = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'flat', jitter: 0.02 })
+  const thick = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'flat', jitter: 0.1 })
+  const width = (s: ReturnType<typeof buildPaceCurveSeries>) => s.points[0]!.slowSecPerKm - s.points[0]!.fastSecPerKm
+  assert.ok(width(thick) > width(thin), 'σ 越大阴影带越宽')
+  // 越界 σ（0.5）也不会把速度系数压到 0 以下（配速不会变成 Infinity/NaN）
+  const wild = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'flat', jitter: 0.5 })
+  for (const p of wild.points) assert.ok(Number.isFinite(p.paceSecPerKm) && Number.isFinite(p.slowSecPerKm))
+})
+
+test('兜底与边界：基准配速非法 ⇒ 6\'00"/km；采样点数被夹住；幅度 0 ⇒ 恒为基准', () => {
+  const fallback = buildPaceCurveSeries({ baseSecPerKm: 0, curve: 'warmup', depth: 0.1 })
+  assert.equal(fallback.baseSecPerKm, PACE_CHART_FALLBACK_SEC_PER_KM)
+  const nan = buildPaceCurveSeries({ baseSecPerKm: Number.NaN, curve: 'warmup', depth: 0.1 })
+  assert.equal(nan.baseSecPerKm, PACE_CHART_FALLBACK_SEC_PER_KM)
+
+  assert.equal(buildPaceCurveSeries({ samples: 1 }).points.length, 9, '采样点下限 9')
+  assert.equal(buildPaceCurveSeries({ samples: 9999 }).points.length, 401, '采样点上限 401')
+
+  const noDepth = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'warmup', depth: 0 })
+  for (const p of noDepth.points) assert.ok(Math.abs(p.paceSecPerKm - 360) < 1e-6)
+})
+
+test('投影：所有点落在绘图区内；配速越大（越慢）⇒ y 越小（越靠上）', () => {
+  const s = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'warmup', depth: 0.12, jitter: 0.06 })
+  const box = { width: 560, height: 168 }
+  const p = projectPaceSeries(s, box)
+  const pad = { left: 46, right: 10, top: 10, bottom: 20 }
+  for (const pt of [...p.line, ...p.band]) {
+    assert.ok(pt.x >= pad.left - 1e-6 && pt.x <= box.width - pad.right + 1e-6, `x=${pt.x} 越界`)
+    assert.ok(pt.y >= pad.top - 1e-6 && pt.y <= box.height - pad.bottom + 1e-6, `y=${pt.y} 越界`)
+  }
+  // 起跑最慢（配速最大）⇒ 其 y 必须是全程最小（最靠上）
+  const startY = p.line[0]!.y
+  assert.ok(startY < p.line[p.line.length - 1]!.y, '慢启动的起跑应画在终点上方（越往上越慢）')
+  assert.equal(p.yTicks.length, 3)
+  assert.ok(p.yMax > p.yMin)
+})

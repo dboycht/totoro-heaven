@@ -427,6 +427,16 @@
               慢启动 / 负分割（后程快）/ 正分割（后程掉速）/ 中段加速。曲线<b>归一化到均值为 1</b>，只改中途快慢，不改总时长与平均配速。
             </div>
 
+            <!-- 🆕 2026-11-30（用户口径「配速曲线可视化」）：图形只画、不算（数据在 utils/mp/paceCurveChart.ts） -->
+            <PaceCurveChart
+              v-if="!isRealPathRun"
+              :base-sec-per-km="Number(run.paceSecPerKm) || 0"
+              :curve="paceCurve"
+              :depth="paceCurveDepth"
+              :jitter="speedJitter"
+              class="mb-3"
+            />
+
             <div class="d-flex align-center flex-wrap ga-3 mb-1">
               <span class="text-body-2">曲线幅度</span>
               <v-slider
