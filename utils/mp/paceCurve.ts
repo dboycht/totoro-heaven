@@ -39,14 +39,20 @@ export const PACE_CURVES: readonly PaceCurveDef[] = [
   { id: 'surge', label: '中段加速', note: '中段（约全程一半）短暂提速，前后回到平均配速。像是被同伴带快了一段。' },
 ] as const
 
-/** 默认预设：`flat`（不选曲线时行为与旧版逐字一致） */
-export const DEFAULT_PACE_CURVE: PaceCurveId = 'flat'
+/**
+ * 默认预设（2026-11-30 用户口径「默认参数如图」）：**休闲典型**。
+ * 依据：大众跑者最常见的形状是"轻度正分割"（见 DEVELOPMENT §3.1.1 的波士顿数据）。
+ */
+export const DEFAULT_PACE_CURVE: PaceCurveId = 'natural'
 
-/** 曲线深度（形状幅度）的取值口径：0~0.15，步长 0.01，默认 0.06（= 形状最多偏离平均 6%） */
+/**
+ * 曲线深度（形状幅度）的取值口径：0~0.15，步长 0.01。
+ * 默认 **0.09**（用户 2026-11-30 截图定的"默认参数"：±9%）。
+ */
 export const PACE_CURVE_DEPTH_MIN = 0
 export const PACE_CURVE_DEPTH_MAX = 0.15
 export const PACE_CURVE_DEPTH_STEP = 0.01
-export const PACE_CURVE_DEPTH_DEFAULT = 0.06
+export const PACE_CURVE_DEPTH_DEFAULT = 0.09
 
 /**
  * 随机抖动幅度（相对标准差）与自相关。
@@ -55,12 +61,18 @@ export const PACE_CURVE_DEPTH_DEFAULT = 0.06
 export const SPEED_JITTER_MIN = 0
 export const SPEED_JITTER_MAX = 0.2
 export const SPEED_JITTER_STEP = 0.01
-export const SPEED_JITTER_DEFAULT = 0.1
+/**
+ * 默认 **0.01**（用户 2026-11-30 截图定的"默认参数"：σ=1%）。
+ * ⚠️ 1% 只让"逐点速度"几乎恒定（图上因为做了平滑，看起来正好是"略带起伏"）。
+ *    若想要更接近真机 GPS 的逐点噪声，调回 6%~10% —— 图上差别很小（图已平滑），差别在报文点距上。
+ */
+export const SPEED_JITTER_DEFAULT = 0.01
 
 export const SPEED_RHO_MIN = 0.5
 export const SPEED_RHO_MAX = 0.98
 export const SPEED_RHO_STEP = 0.01
-export const SPEED_RHO_DEFAULT = 0.88
+/** 默认 **0.70**（用户 2026-11-30 截图定的"默认参数"） */
+export const SPEED_RHO_DEFAULT = 0.7
 
 /** 按步长取整并夹紧（滑杆步长与报文口径用同一把尺） */
 const snap = (value: number, min: number, max: number, step: number, fallback: number): number => {

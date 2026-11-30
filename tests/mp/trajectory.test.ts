@@ -617,7 +617,16 @@ test('★ generateCorridorRoute：纵向速度波动 —— 关闭时等步长�
   assert.ok(offCv < 0.05, `关掉速度波动时步长应基本恒定（<5%），实际变异系数 ${offCv.toFixed(4)}`)
 
   // ② 默认开启 ⇒ 起伏**明显变大**（相对基线至少 2 倍，且落在 6%~25%）
-  const on = generateCorridorRoute(straight, { targetKm: 1, stepM: 3, seed: 20260914, drift: true, smoothRoute: 0 })
+  // 显式给抖动参数：这里测的是"抖动确实有起伏"，不该依赖界面默认值（2026-11-30 默认改成 σ=1%）
+  const on = generateCorridorRoute(straight, {
+    targetKm: 1,
+    stepM: 3,
+    seed: 20260914,
+    drift: true,
+    smoothRoute: 0,
+    speedJitterRatio: 0.1,
+    speedRho: 0.88,
+  })
   const onSteps = stepsOf(on.points)
   const onCv = cv(onSteps.slice(1))
   assert.ok(onCv > Math.max(0.06, offCv * 2), `开启后步长起伏应明显大于基线（${offCv.toFixed(4)}），实际 ${onCv.toFixed(4)}（可能没接线）`)
@@ -628,7 +637,15 @@ test('★ generateCorridorRoute：纵向速度波动 —— 关闭时等步长�
   assert.ok(Math.abs(Number(off.km) - 1) < 0.05, `关掉时目标 1 km 实际 ${off.km} km`)
 
   // ④ 同 seed 可复现 + 无飞点（1 秒/点 ⇒ 步长即速度，必须 < 12 m/s）
-  const again = generateCorridorRoute(straight, { targetKm: 1, stepM: 3, seed: 20260914, drift: true, smoothRoute: 0 })
+  const again = generateCorridorRoute(straight, {
+    targetKm: 1,
+    stepM: 3,
+    seed: 20260914,
+    drift: true,
+    smoothRoute: 0,
+    speedJitterRatio: 0.1,
+    speedRho: 0.88,
+  })
   assert.deepEqual(again.points, on.points, '同 seed 必须逐点一致（演示预览与实发同源）')
   const maxStep = Math.max(...onSteps)
   assert.ok(maxStep < 12, `最大单步 ${maxStep.toFixed(2)} m ⇒ 会出现飞点`)

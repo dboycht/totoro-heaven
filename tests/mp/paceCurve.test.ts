@@ -36,8 +36,12 @@ import {
 import { generateCorridorRoute } from '../../utils/mp/generateRoute.ts'
 import { distanceMeters } from '../../utils/mp/routeSimilarity.ts'
 
-test('预设表：flat 必须存在、id 唯一、默认就是 flat（= 旧行为逐字不变）', () => {
-  assert.equal(DEFAULT_PACE_CURVE, 'flat')
+test('预设表：flat 必须存在、id 唯一；默认 = 休闲典型（2026-11-30 用户截图定的默认参数）', () => {
+  assert.equal(DEFAULT_PACE_CURVE, 'natural')
+  // 默认参数如用户截图：±9% / σ=1% / ρ=0.70
+  assert.equal(PACE_CURVE_DEPTH_DEFAULT, 0.09)
+  assert.equal(SPEED_JITTER_DEFAULT, 0.01)
+  assert.equal(SPEED_RHO_DEFAULT, 0.7)
   const ids = PACE_CURVES.map((c) => c.id)
   assert.equal(new Set(ids).size, ids.length, `预设 id 重复：${ids.join(', ')}`)
   assert.ok(ids.includes('flat'), '缺少 flat（"关掉曲线形状"的安全默认）')
@@ -64,8 +68,8 @@ test('参数归一化：夹紧 + 步长取整；坏值一律回落默认（不�
   assert.equal(clampSpeedJitter(0.07), 0.07)
   assert.equal(clampSpeedJitter(0.3), SPEED_JITTER_MAX, '0.3 超过上限 ⇒ 夹到 0.2')
   assert.equal(normalizePaceCurveId('negative'), 'negative')
-  assert.equal(normalizePaceCurveId('nope'), 'flat')
-  assert.equal(normalizePaceCurveId(undefined), 'flat')
+  assert.equal(normalizePaceCurveId('nope'), DEFAULT_PACE_CURVE)
+  assert.equal(normalizePaceCurveId(undefined), DEFAULT_PACE_CURVE)
 })
 
 test('形状方向：慢启动前段慢、负分割后段快、正分割后段慢、中段加速在中点最快', () => {

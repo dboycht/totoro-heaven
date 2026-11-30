@@ -494,8 +494,13 @@
             </div>
             <div class="text-caption text-medium-emphasis">
               抖动 = 每一秒快慢之间的随机起伏（默认 {{ Math.round(SPEED_JITTER_DEFAULT * 100) }}%）；慢漂越大，
-              起伏越像"一段时间慢慢快起来再慢慢慢下去"（默认 ρ={{ SPEED_RHO_DEFAULT }}）。两者都不改总里程与平均配速。
+              起伏越像"一段时间慢慢快起来再慢慢慢下去"（默认 ρ={{ SPEED_RHO_DEFAULT.toFixed(2) }}）。两者都不改总里程与平均配速。
             </div>
+            <!-- ⚠️ σ 太小时逐点速度会过于恒定（真机 GPS 不会这样）—— 只提示，不拦 -->
+            <v-alert v-if="speedJitter < 0.03" type="warning" variant="tonal" density="compact" class="mt-2">
+              随机抖动只有 {{ Math.round(speedJitter * 100) }}%：本地生成的<b>逐点</b>速度会过于恒定，不像真机 GPS。
+              图上因为做了平滑，看起来差别不大 —— 想更接近真机就把「随机抖动」调回 6%~10%。
+            </v-alert>
 
             <v-alert v-if="isRealPathRun" type="info" variant="tonal" density="compact" class="mt-3">
               真实路径不重新生成轨迹、也不做进度模拟（选定即按归档点列结算）⇒
