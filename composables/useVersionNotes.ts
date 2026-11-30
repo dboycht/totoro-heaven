@@ -13,7 +13,8 @@
  * ⚠️ 为什么不用服务端记"已读"：这是**本机**的阅读状态（换台机器应该再弹一次），
  *    而且它跟版本号一一对应，本机存一个字符串就够了，不需要往服务端写任何东西。
  */
-import { parseVersionNotes, shouldShowVersionNotes, type ParsedVersionNotes } from '~/utils/mp/versionNotes'
+import { isHtmlDocument, parseVersionNotes, shouldShowVersionNotes, type ParsedVersionNotes } from '~/utils/mp/versionNotes'
+import { logWarn } from './useEventLog'
 
 /**
  * 「上次看过更新说明的版本」存在这里（换机器/清缓存 ⇒ 会再弹一次，符合预期）。
@@ -57,11 +58,30 @@ export function useVersionNotes(): UseVersionNotesReturn {
   const eligible = () =>
     shouldShowVersionNotes({ version: version.value, seenVersion: seen.value, path: route.path })
 
-  /** 读这一版的文案；404/网络错误一律当"没写"（不阻塞启动，绝不因为文案读不到就把应用卡住） */
+  /**
+   * 读这一版的文案；404/网络错误一律当"没写"（不阻塞启动，绝不因为文案读不到就把应用卡住）。
+   *
+   * 🆕 2026-11-30（真实事故，见 `ERROR.md` E114）：**文件不存在时 SPA 回退会回 200 + 整页 `index.html`**，
+   * 于是弹窗把 `<!DOCTYPE html>…<script>window.__NUXT__=…` 当初更新文案渲染。判定两条：
+   *   ① 响应头 `content-type` 是 HTML ⇒ 没写；
+   *   ② 响应体以 `<!doctype html` / `<html` 开头 ⇒ 没写（兜住"回退页没有 content-type"的服务端）。
+   * 命中时记一条 warn（用户能在日志页看到"这一版没写文案"，而不是以为弹窗坏了）。
+   */
   const loadNotes = async (): Promise<void> => {
     if (!version.value) return
     try {
-      raw.value = (await $fetch(`/version-notes/${version.value}.md`, { responseType: 'text' })) as unknown as string
+      const res = await $fetch.raw(`/version-notes/${version.value}.md`, { responseType: 'text' })
+      const text = String(res._data ?? '')
+      const contentType = String(res.headers.get?.('content-type') ?? '')
+      if (contentType.includes('text/html') || isHtmlDocument(text)) {
+        raw.value = ''
+        logWarn('version', `v${version.value} 的更新文案不存在（服务端回退成 HTML 页面），按"本版未填写"处理`, {
+          contentType: contentType || '(无)',
+          bytes: text.length,
+        })
+        return
+      }
+      raw.value = text
     } catch {
       raw.value = ''
     }

@@ -133,3 +133,24 @@ export function shouldShowVersionNotes(input: {
   if (path === '/play' || path === '/blank') return false
   return String(input.seenVersion ?? '').trim() !== version
 }
+/**
+ * 🆕 2026-11-30（真实事故）：**响应体是 SPA 的 `index.html` 时，必须当"没写文案"**。
+ *
+ * ## 事故
+ * 这一版还没有 `public/version-notes/1.3.11.md` 时，`$fetch('/version-notes/1.3.11.md')`
+ * 被 SPA 回退（history fallback）接住，**200 + 整页 `index.html`** —— 于是弹窗把
+ * `<!DOCTYPE html>…<script>window.__NUXT__=…` 当初更新文案**逐字渲染**出来（用户实测看到一大段 HTML）。
+ *
+ * ## 判据（可执行）
+ *   · 去掉 BOM 与首部空白后，**以 `<!doctype html` 或 `<html` 开头** ⇒ 是文档壳，不是文案 ⇒ 返回 `true`；
+ *   · 其它一律 `false`（**含**正文里出现 `<script>` 的普通文案 —— 那按"字面文字"渲染，见 `parseVersionNotes` 的约定）。
+ *
+ * ⚠️ 只做**开头判定**，不做全文搜索：文案里写 "window.__NUXT__" 这种字样是合法的（讲技术时会出现），
+ *    全文搜索会把它误判成"没写"。
+ */
+export function isHtmlDocument(raw: unknown): boolean {
+  const text = String(raw ?? '')
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+  return /^<!doctype\s+html/i.test(text) || /^<html(\s|>)/i.test(text)
+}

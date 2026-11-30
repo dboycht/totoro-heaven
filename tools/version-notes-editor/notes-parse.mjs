@@ -71,3 +71,10 @@ export function parseVersionNotes(raw) {
   flushList()
   return { blocks, chars: text.length, isEmpty: false }
 }
+/** 与主程序 `isHtmlDocument` 同规则（见 `utils/mp/versionNotes.ts` 的事故说明） */
+export function isHtmlDocument(raw) {
+  const text = String(raw ?? '')
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+  return /^<!doctype\s+html/i.test(text) || /^<html(\s|>)/i.test(text)
+}

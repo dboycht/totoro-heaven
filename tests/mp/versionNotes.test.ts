@@ -17,6 +17,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
+  isHtmlDocument,
   normalizeVersionNotes,
   parseNotesInline,
   parseVersionNotes,
@@ -86,6 +87,26 @@ test('parseVersionNotes：**不解析 HTML**（文案里写 <script> 只是字�
   assert.deepEqual(parsed.blocks[0]!.text, [{ text: '<script>alert(1)</script>', bold: false }])
 })
 
+/**
+ * 🆕 2026-11-30（真实事故，`ERROR.md` E114）：**文件不存在时 SPA 回退回 200 + 整页 index.html**，
+ * 弹窗会把 `<!DOCTYPE html>…<script>window.__NUXT__=…` 当初更新文案逐字渲染。
+ * 判据：只做**开头**判定（正文里出现 `<html>`/`window.__NUXT__` 是合法文案，不许误判成"没写"）。
+ */
+test('isHtmlDocument：SPA 回退页判成"没写文案"；正常文案（含正文里的 HTML 字样）不误判', () => {
+  const indexHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>龙猫天堂</title></head><body><div id="__nuxt"></div><script>window.__NUXT__={}</script></body></html>'
+  assert.equal(isHtmlDocument(indexHtml), true)
+  assert.equal(isHtmlDocument('\uFEFF  \n<!doctype html><p>x</p>'), true, 'BOM/空白后仍要认出')
+  assert.equal(isHtmlDocument('<html lang="zh">'), true, '没有 doctype 的 HTML 壳也要认')
+  assert.equal(isHtmlDocument('<HTML>'), true, '大小写不敏感')
+
+  // 正常文案（含 HTML 字样）⇒ 不是文档壳，照常渲染
+  assert.equal(isHtmlDocument('## 本次更新\n- 修了 <script> 的转义'), false)
+  assert.equal(isHtmlDocument('看到 <html> 标签时不要用 v-html'), false, '正文里的 <html> 不算文档壳')
+  assert.equal(isHtmlDocument('window.__NUXT__ 是 Nuxt 的启动载荷'), false, '提到 __NUXT__ 不算回退页')
+  assert.equal(isHtmlDocument(''), false)
+  assert.equal(isHtmlDocument(undefined), false)
+})
+
 test('shouldShowVersionNotes：版本变了才弹；dev / play / blank 一律不弹', () => {
   assert.equal(shouldShowVersionNotes({ version: '1.3.10', seenVersion: null }), true)
   assert.equal(shouldShowVersionNotes({ version: '1.3.10', seenVersion: '1.3.9' }), true)
@@ -102,6 +123,7 @@ test('跨端一致性：独立编辑器的 notes-parse.mjs 与主程序逐条同
     normalizeVersionNotes: (raw: unknown) => string
     parseNotesInline: (line: string) => unknown
     parseVersionNotes: (raw: unknown) => unknown
+    isHtmlDocument: (raw: unknown) => boolean
   }
   const fixtures = [
     '',
@@ -119,5 +141,9 @@ test('跨端一致性：独立编辑器的 notes-parse.mjs 与主程序逐条同
   }
   for (const line of ['a**b**c', 'a**b', '**整条**', '', '- 列表']) {
     assert.deepEqual(mirror.parseNotesInline(line), parseNotesInline(line), `行内解析不一致：${line}`)
+  }
+  // 🆕 E114：SPA 回退判定也必须两边一致（编辑器预览与主程序弹窗同结论）
+  for (const fixture of [...fixtures, '<!DOCTYPE html><html><body><script>window.__NUXT__={}</script></body></html>', '看到 <html> 标签']) {
+    assert.equal(mirror.isHtmlDocument(fixture), isHtmlDocument(fixture), `回退页判定不一致：${JSON.stringify(fixture).slice(0, 60)}`)
   }
 })
