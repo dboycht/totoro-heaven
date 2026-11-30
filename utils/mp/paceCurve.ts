@@ -62,11 +62,10 @@ export const SPEED_JITTER_MIN = 0
 export const SPEED_JITTER_MAX = 0.2
 export const SPEED_JITTER_STEP = 0.01
 /**
- * 默认 **0.01**（用户 2026-11-30 截图定的"默认参数"：σ=1%）。
- * ⚠️ 1% 只让"逐点速度"几乎恒定（图上因为做了平滑，看起来正好是"略带起伏"）。
- *    若想要更接近真机 GPS 的逐点噪声，调回 6%~10% —— 图上差别很小（图已平滑），差别在报文点距上。
+ * 默认 **0.06**（用户 2026-11-30 定稿：先按截图取 1%，随后改为 6% —— 3% 以下逐点速度过于恒定，
+ * 不像真机 GPS）。图上差别很小（图已平滑），差别在报文点距上。
  */
-export const SPEED_JITTER_DEFAULT = 0.01
+export const SPEED_JITTER_DEFAULT = 0.06
 
 export const SPEED_RHO_MIN = 0.5
 export const SPEED_RHO_MAX = 0.98

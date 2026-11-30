@@ -38,9 +38,9 @@ import { distanceMeters } from '../../utils/mp/routeSimilarity.ts'
 
 test('预设表：flat 必须存在、id 唯一；默认 = 休闲典型（2026-11-30 用户截图定的默认参数）', () => {
   assert.equal(DEFAULT_PACE_CURVE, 'natural')
-  // 默认参数如用户截图：±9% / σ=1% / ρ=0.70
+  // 默认参数：±9% / σ=6% / ρ=0.70（2026-11-30 定稿）
   assert.equal(PACE_CURVE_DEPTH_DEFAULT, 0.09)
-  assert.equal(SPEED_JITTER_DEFAULT, 0.01)
+  assert.equal(SPEED_JITTER_DEFAULT, 0.06)
   assert.equal(SPEED_RHO_DEFAULT, 0.7)
   const ids = PACE_CURVES.map((c) => c.id)
   assert.equal(new Set(ids).size, ids.length, `预设 id 重复：${ids.join(', ')}`)
