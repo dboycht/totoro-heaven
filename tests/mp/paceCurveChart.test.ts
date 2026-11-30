@@ -27,6 +27,48 @@ test('匀速 + 无抖动 ⇒ 水平线，且等于基准配速', () => {
   assert.ok(s.spreadPct < 1e-6, '匀速的幅度应为 0')
   assert.equal(s.startSecPerKm, 360)
   assert.equal(s.endSecPerKm, 360)
+  // σ=0 ⇒ 抽样痕迹也应是一条水平线（没有随机抖动就没有毛刺）
+  assert.equal(s.trace.length, s.points.length)
+  for (const p of s.trace) assert.ok(Math.abs(p.paceSecPerKm - 360) < 1e-6, `σ=0 时痕迹应恒为 360，实际 ${p.paceSecPerKm}`)
+})
+
+/**
+ * 🆕 2026-11-30（用户口径「曲线有点平滑了，添加一些随机抖动」）：
+ * 图上画的是**一条抽样痕迹**（与生成器同一条 OU），不是只有理想化的计划线。
+ */
+test('抽样痕迹：同 seed 一致、换 seed 就不同、围绕计划线波动、ρ 越大越平滑', () => {
+  const mk = (seed: number, rho = 0.88) =>
+    buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'natural', depth: 0.1, jitter: 0.1, rho, seed, samples: 121 })
+
+  const a = mk(20261130)
+  const b = mk(20261130)
+  const c = mk(42)
+  assert.deepEqual(a.trace, b.trace, '同 seed 必须逐点一致（图可复现）')
+  assert.notDeepEqual(a.trace, c.trace, '换 seed 应得到另一条痕迹（「换一条」按钮才有意义）')
+
+  // 痕迹必须**有毛刺**：相邻点的变化明显大于平滑计划线（否则又变成"平滑"了）
+  const jitterOf = (xs: number[]) => {
+    let sum = 0
+    for (let i = 1; i < xs.length; i++) sum += Math.abs(xs[i]! - xs[i - 1]!)
+    return sum / (xs.length - 1)
+  }
+  const traceJitter = jitterOf(a.trace.map((p) => p.paceSecPerKm))
+  const planJitter = jitterOf(a.points.map((p) => p.paceSecPerKm))
+  assert.ok(traceJitter > planJitter * 2, `痕迹应比计划线毛糙（痕迹 ${traceJitter.toFixed(2)} vs 计划 ${planJitter.toFixed(2)}）`)
+
+  // 均值仍围绕基准（OU 是均值回复过程，不该整体漂走）
+  const mean = a.trace.reduce((acc, p) => acc + p.paceSecPerKm, 0) / a.trace.length
+  assert.ok(Math.abs(mean - 360) < 360 * 0.08, `痕迹均值 ${mean.toFixed(1)} 偏离基准 360 太多`)
+
+  // 边界：夹在生成器的 [0.72, 1.32] 内 ⇒ 配速不会飞出 [360/1.32, 360/0.72]
+  for (const p of a.trace) {
+    assert.ok(p.paceSecPerKm >= 360 / 1.32 - 1e-6 && p.paceSecPerKm <= 360 / 0.72 + 1e-6, `配速 ${p.paceSecPerKm} 超出夹紧范围`)
+  }
+
+  // ρ 越大越平滑（同样的 σ、同样的 seed）
+  const smooth = mk(20261130, 0.97)
+  const rough = mk(20261130, 0.55)
+  assert.ok(jitterOf(smooth.trace.map((p) => p.paceSecPerKm)) < jitterOf(rough.trace.map((p) => p.paceSecPerKm)), 'ρ 越大，痕迹应越平滑')
 })
 
 test('形状方向：慢启动起跑最慢、负分割单调变快、正分割单调变慢、中段加速中点最快', () => {

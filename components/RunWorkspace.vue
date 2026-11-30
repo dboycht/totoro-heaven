@@ -435,6 +435,7 @@
               :curve="paceCurve"
               :depth="paceCurveDepth"
               :jitter="speedJitter"
+              :rho="speedRho"
               class="mb-3"
             />
 

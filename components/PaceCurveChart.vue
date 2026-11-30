@@ -5,15 +5,23 @@
  * 只画、不算：数据与缩放全在纯模块 `utils/mp/paceCurveChart.ts`（有单测），
  * 本组件只把算好的点序投影成 SVG 元素 —— 保证"图上看到的就是引擎要跑的形状"。
  *
- * 口径（三句话，界面上也写了）：
+ * 口径（界面上也写了）：
  *   · 横轴 = 进度（左 = 起跑，右 = 终点；点按时间均分 ⇒ 时间进度）；
  *   · 纵轴 = **瞬时配速**，越往上越慢（数字越大）；
- *   · 阴影带 = 随机抖动的 ±1σ（约 68% 的采样落在带内）；开跑后会在这条线两侧起伏，均值仍回到基准配速。
+ *   · **亮线 = 按当前 σ/ρ 抽出来的一条真实痕迹**（有毛刺）—— 用户 2026-11-30 反馈"曲线有点平滑了"，
+ *     所以图上画的是抽样，不是只有那条理想化的计划线；「换一条」只换种子、不换参数；
+ *   · 点线 = 计划形状（平滑包络，供对照）；阴影 = ±1σ；虚线 = 整场平均（= 所选档位）。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { formatPace } from '~/utils/mp/runData'
 import { buildPaceCurveSeries, projectPaceSeries } from '~/utils/mp/paceCurveChart'
 import type { PaceCurveId } from '~/utils/mp/paceCurve'
+
+/** 抽样种子：只影响"抽到哪一条"，不改任何参数（「换一条」按钮换它） */
+const seed = ref(20261130)
+const reroll = () => {
+  seed.value = (Math.imul(seed.value, 1103515245) + 12345) >>> 0
+}
 
 const props = defineProps<{
   /** 基准配速（跑步页当前档位；秒/公里） */
@@ -21,6 +29,8 @@ const props = defineProps<{
   curve: PaceCurveId
   depth: number
   jitter: number
+  /** 抖动自相关（与生成器同义；默认 0.88） */
+  rho: number
 }>()
 
 /** 画布尺寸（SVG 用户单位 = px） */
@@ -33,12 +43,17 @@ const series = computed(() =>
     curve: props.curve,
     depth: props.depth,
     jitter: props.jitter,
+    rho: props.rho,
+    seed: seed.value,
+    // 采样密一些，毛刺才看得见（81 点在 560px 上会显得太平）
+    samples: 121,
   }),
 )
 
 const projected = computed(() => projectPaceSeries(series.value, { width: W, height: H }))
 
 const pointsAttr = computed(() => projected.value.line.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '))
+const traceAttr = computed(() => projected.value.trace.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '))
 const bandAttr = computed(() => projected.value.band.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '))
 
 /** 基准配速那条虚线在纵轴上的位置（由投影反推：用同样的 yMin/yMax 比例） */
@@ -78,8 +93,10 @@ const keyPoints = computed(() => [
       <!-- 基准配速（= 整场平均）虚线 -->
       <line :x1="46" :x2="W - 10" :y1="meanLineY" :y2="meanLineY" class="pace-mean" />
 
-      <!-- 曲线本体 -->
-      <polyline :points="pointsAttr" class="pace-line" />
+      <!-- 计划形状（平滑包络）：细点线，供对照 -->
+      <polyline :points="pointsAttr" class="pace-plan" />
+      <!-- 抽样痕迹（含随机抖动）：图上那条有毛刺的亮线 -->
+      <polyline :points="traceAttr" class="pace-line" />
 
       <!-- 横轴刻度 -->
       <g v-for="(tick, i) in xTicks" :key="`x-${i}`">
@@ -93,9 +110,12 @@ const keyPoints = computed(() => [
         全程幅度 <b>{{ Math.round(series.spreadPct) }}%</b>
         <span class="text-disabled">（最快 {{ formatPace(series.fastestSecPerKm) }} · 最慢 {{ formatPace(series.slowestSecPerKm) }}）</span>
       </span>
+      <v-spacer />
+      <v-btn size="x-small" variant="text" prepend-icon="mdi-dice-multiple-outline" @click="reroll">换一条</v-btn>
     </div>
     <div class="text-caption text-medium-emphasis">
-      纵轴是瞬时配速（<b>越往上越慢</b>）；阴影 = 随机抖动 ±1σ（约 68% 的采样落在带内），虚线 = 整场平均（= 所选档位）。
+      纵轴是瞬时配速（<b>越往上越慢</b>）；<b>亮线</b> = 按当前抖动参数抽到的一条（带毛刺），
+      点线 = 计划形状，阴影 = ±1σ，虚线 = 整场平均（= 所选档位）。「换一条」只换种子，不改参数。
     </div>
   </div>
 </template>
@@ -125,10 +145,16 @@ const keyPoints = computed(() => [
   stroke-width: 1;
   stroke-dasharray: 4 4;
 }
+.pace-plan {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.28);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
 .pace-line {
   fill: none;
   stroke: #81c784;
-  stroke-width: 2;
+  stroke-width: 1.6;
   stroke-linejoin: round;
   stroke-linecap: round;
 }

@@ -29,8 +29,20 @@ export interface PaceCurvePoint {
   slowSecPerKm: number
 }
 
+/** 一条**抽样后的**配速痕迹（图上那条带毛刺的线）：真实跑起来的样子，不是计划形状 */
+export interface PaceTracePoint {
+  t: number
+  paceSecPerKm: number
+}
+
 export interface PaceCurveSeries {
   points: PaceCurvePoint[]
+  /**
+   * 🆕 2026-11-30（用户口径「曲线有点平滑了，添加一些随机抖动」）：
+   * **按当前 σ / ρ 抽出来的一条真实痕迹**（与生成器同一条 OU：`dev = ρ·dev + σ√(1-ρ²)·N(0,1)`）。
+   * 图上画的正是它；`points` 那条平滑线只是"计划形状"的参考（画成细虚线）。
+   */
+  trace: PaceTracePoint[]
   /** 基准配速（= 当前档位；秒/公里） */
   baseSecPerKm: number
   /** 全程中位配速的最快 / 最慢（秒/公里） */
@@ -61,6 +73,10 @@ export function buildPaceCurveSeries(input: {
   curve?: PaceCurveId
   depth?: number
   jitter?: number
+  /** 抖动的步间自相关（与生成器的 `speedRho` 同义；默认 0.88） */
+  rho?: number
+  /** 抽样种子（同 seed ⇒ 同一条痕迹；界面用「换一条」按钮换它） */
+  seed?: number
   samples?: number
 }): PaceCurveSeries {
   const rawBase = Number(input.baseSecPerKm)
@@ -68,6 +84,9 @@ export function buildPaceCurveSeries(input: {
   const curve = input.curve ?? DEFAULT_PACE_CURVE
   const depth = Number.isFinite(Number(input.depth)) ? Math.min(0.25, Math.max(0, Number(input.depth))) : 0
   const sigma = Number.isFinite(Number(input.jitter)) ? Math.min(0.3, Math.max(0, Number(input.jitter))) : 0
+  const rhoRaw = Number(input.rho)
+  const rho = Number.isFinite(rhoRaw) ? Math.min(0.98, Math.max(0.5, rhoRaw)) : 0.88
+  const seed = Number.isFinite(Number(input.seed)) ? Math.round(Number(input.seed)) : 20261130
   const n = Math.max(9, Math.min(401, Math.round(Number(input.samples) || 81)))
   const mean = envelopeMean(curve, depth)
 
@@ -86,12 +105,32 @@ export function buildPaceCurveSeries(input: {
     })
   }
 
+  /**
+   * 抽样痕迹：与生成器**同一套 OU**（AR(1)，步间自相关 ρ）。
+   * 口径：`factor = 计划形状 × (1 + dev)`，再夹到生成器的 `[0.72, 1.32]`；
+   * 配速取倒数 ⇒ 图上会自然地"上下毛刺"，且始终围绕计划线。
+   */
+  const trace: PaceTracePoint[] = []
+  {
+    const rng = createSeededRng(seed)
+    let dev = 0
+    const innov = sigma * Math.sqrt(Math.max(0, 1 - rho * rho))
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1)
+      const speed = Math.max(0.5, normalizedSpeedEnvelope(t, curve, depth, mean))
+      dev = rho * dev + innov * gaussian(rng)
+      const factor = Math.max(0.72, Math.min(1.32, speed * (1 + dev)))
+      trace.push({ t, paceSecPerKm: base / factor })
+    }
+  }
+
   const paces = points.map((p) => p.paceSecPerKm)
   const fastest = Math.min(...paces)
   const slowest = Math.max(...paces)
   const at = (t: number) => points[Math.round(t * (n - 1))]!.paceSecPerKm
   return {
     points,
+    trace,
     baseSecPerKm: base,
     fastestSecPerKm: fastest,
     slowestSecPerKm: slowest,
@@ -107,11 +146,28 @@ export function buildPaceCurveSeries(input: {
  *
  * 判据：`pace` 越大（越慢）⇒ y 越小（越靠上）；`t=0` 在左、`t=1` 在右；全部落在绘图区内。
  */
+/** 一个可复现的线性同余随机源（只用于画图；生成器的随机源在 `generateRoute.ts`，两者不需要一致） */
+function createSeededRng(seed: number): () => number {
+  let state = (seed >>> 0) || 1
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state / 0x100000000
+  }
+}
+
+/** 标准正态（Box–Muller） */
+function gaussian(rand: () => number): number {
+  const u1 = Math.max(1e-12, rand())
+  const u2 = rand()
+  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2)
+}
+
 export function projectPaceSeries(
   series: PaceCurveSeries,
   box: { width: number; height: number; padding?: { left?: number; right?: number; top?: number; bottom?: number } },
 ): {
   line: { x: number; y: number }[]
+  trace: { x: number; y: number }[]
   band: { x: number; y: number }[]
   yTicks: { y: number; paceSecPerKm: number }[]
   yMin: number
@@ -124,7 +180,10 @@ export function projectPaceSeries(
    * 纵向范围要**把阴影带一起算进来**：`series.fastest/slowest` 只是**中位线**的极值，
    * 用它们定标会让阴影带画到图外（实测 y=-115，2026-11-30 踩到）。
    */
-  const allPaces = series.points.flatMap((p) => [p.paceSecPerKm, p.fastSecPerKm, p.slowSecPerKm])
+  const allPaces = [
+    ...series.points.flatMap((p) => [p.paceSecPerKm, p.fastSecPerKm, p.slowSecPerKm]),
+    ...series.trace.map((p) => p.paceSecPerKm),
+  ]
   const slowest = Math.max(...allPaces)
   const fastest = Math.min(...allPaces)
   // 上下各留 8% 的余量（曲线贴边会看不出峰值）
@@ -135,11 +194,12 @@ export function projectPaceSeries(
   const yOf = (pace: number) => pad.top + ((yMax - pace) / (yMax - yMin)) * innerH
 
   const line = series.points.map((p) => ({ x: xOf(p.t), y: yOf(p.paceSecPerKm) }))
+  const trace = series.trace.map((p) => ({ x: xOf(p.t), y: yOf(p.paceSecPerKm) }))
   /** 阴影带：上沿正向 + 下沿反向（一条闭合多边形） */
   const band = [
     ...series.points.map((p) => ({ x: xOf(p.t), y: yOf(p.slowSecPerKm) })),
     ...[...series.points].reverse().map((p) => ({ x: xOf(p.t), y: yOf(p.fastSecPerKm) })),
   ]
   const yTicks = [yMin, (yMin + yMax) / 2, yMax].map((pace) => ({ y: yOf(pace), paceSecPerKm: pace }))
-  return { line, band, yTicks, yMin, yMax }
+  return { line, trace, band, yTicks, yMin, yMax }
 }
