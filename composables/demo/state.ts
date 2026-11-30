@@ -41,6 +41,17 @@ import {
   parseStoredYtuLaps,
 } from '~/utils/mp/ytuRun'
 import { DEMO_LINES, DEMO_TASK, DEMO_TASK_YTU } from '~/src/mp/demo'
+import {
+  DEFAULT_PACE_CURVE,
+  PACE_CURVE_DEPTH_DEFAULT,
+  SPEED_JITTER_DEFAULT,
+  SPEED_RHO_DEFAULT,
+  clampPaceCurveDepth,
+  clampSpeedJitter,
+  clampSpeedRho,
+  normalizePaceCurveId,
+  type PaceCurveId,
+} from '~/utils/mp/paceCurve'
 
 export type RunStatus = 'idle' | 'running' | 'paused' | 'finished'
 
@@ -367,6 +378,10 @@ export function useDemoState(hooks: DemoStateHooks) {
     // 🆕 2026-11-03：跑步页那两个"只放本页"的设置也一并归零（它们不落盘，归零只是回到默认口径）
     lanePlan.value = null
     jitterSigmaM.value = DEFAULT_JITTER_SIGMA_M
+    paceCurve.value = DEFAULT_PACE_CURVE
+    paceCurveDepth.value = PACE_CURVE_DEPTH_DEFAULT
+    speedJitter.value = SPEED_JITTER_DEFAULT
+    speedRho.value = SPEED_RHO_DEFAULT
     hooks.resetRecords()
   }
 
@@ -479,6 +494,42 @@ export function useDemoState(hooks: DemoStateHooks) {
     return v
   }
 
+  /**
+   * 🆕 2026-11-30（用户口径「配速曲线 + 两个滑杆」）：跑步页的**配速曲线形状与随机抖动参数**。
+   *
+   * 四个状态（与 GPS 抖动度同一套"只放跑步页、不落盘"的做法）：
+   *   · `paceCurve`      —— 曲线预设（`flat` = 关掉形状，旧行为）；
+   *   · `paceCurveDepth` —— 形状幅度（0~0.15）；
+   *   · `speedJitter`    —— 随机抖动幅度（0~0.2，相对标准差）；
+   *   · `speedRho`       —— 抖动自相关（0.5~0.98，越大越"慢漂"）。
+   * ⚠️ 这些**只影响本地生成轨迹/跑表**：报文口径（成绩 18 字段、明细 3 字段）一个字都不变。
+   */
+  const paceCurve = useState<PaceCurveId>('mpPaceCurve', () => DEFAULT_PACE_CURVE)
+  const paceCurveDepth = useState<number>('mpPaceCurveDepth', () => PACE_CURVE_DEPTH_DEFAULT)
+  const speedJitter = useState<number>('mpSpeedJitter', () => SPEED_JITTER_DEFAULT)
+  const speedRho = useState<number>('mpSpeedRho', () => SPEED_RHO_DEFAULT)
+
+  const setPaceCurve = (raw: unknown): PaceCurveId => {
+    const v = normalizePaceCurveId(raw)
+    paceCurve.value = v
+    return v
+  }
+  const setPaceCurveDepth = (raw: unknown): number => {
+    const v = clampPaceCurveDepth(raw)
+    paceCurveDepth.value = v
+    return v
+  }
+  const setSpeedJitter = (raw: unknown): number => {
+    const v = clampSpeedJitter(raw)
+    speedJitter.value = v
+    return v
+  }
+  const setSpeedRho = (raw: unknown): number => {
+    const v = clampSpeedRho(raw)
+    speedRho.value = v
+    return v
+  }
+
   const logout = () => {
     hooks.stopRunTimer()
     clearSession()
@@ -503,6 +554,15 @@ export function useDemoState(hooks: DemoStateHooks) {
     setLanePlan,
     jitterSigmaM,
     setJitterSigmaM,
+    // 🆕 2026-11-30：配速曲线与随机抖动（只放跑步页、不落盘）
+    paceCurve,
+    setPaceCurve,
+    paceCurveDepth,
+    setPaceCurveDepth,
+    speedJitter,
+    setSpeedJitter,
+    speedRho,
+    setSpeedRho,
     enableDemo,
     disableDemo,
     clearLocalData,

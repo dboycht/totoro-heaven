@@ -389,6 +389,110 @@
         </v-card>
 
         <!--
+          🆕 2026-11-30（用户口径「配速曲线」）：全程速度轮廓（低频）与随机抖动（高频）。
+          两者都只改「点怎么分布」：总里程、平均配速、时长、拟合度一个字都不变。
+        -->
+        <v-card class="mt-3">
+          <v-card-title class="text-subtitle-1 d-flex align-center ga-2">
+            <v-icon color="secondary">mdi-chart-timeline-variant</v-icon>
+            配速曲线
+            <v-chip v-if="isRealPathRun" size="x-small" variant="tonal">只影响进度动画</v-chip>
+            <v-spacer />
+            <v-btn
+              v-if="!isRealPathRun"
+              size="x-small"
+              variant="text"
+              :disabled="isBusy"
+              @click="restorePaceCurveDefaults"
+            >
+              恢复默认
+            </v-btn>
+          </v-card-title>
+          <v-card-text>
+            <v-select
+              v-model="paceCurveModel"
+              :items="paceCurveItems"
+              item-title="title"
+              item-value="value"
+              label="全程形状"
+              density="comfortable"
+              :disabled="isBusy"
+              class="mb-1"
+            >
+              <template #append-item>
+                <div class="text-caption text-medium-emphasis px-4 pb-2">{{ paceCurveNote }}</div>
+              </template>
+            </v-select>
+            <div class="text-caption text-medium-emphasis mb-3">
+              慢启动 / 负分割（后程快）/ 正分割（后程掉速）/ 中段加速。曲线<b>归一化到均值为 1</b>，只改中途快慢，不改总时长与平均配速。
+            </div>
+
+            <div class="d-flex align-center flex-wrap ga-3 mb-1">
+              <span class="text-body-2">曲线幅度</span>
+              <v-slider
+                v-model="paceCurveDepthModel"
+                :min="PACE_CURVE_DEPTH_MIN"
+                :max="PACE_CURVE_DEPTH_MAX"
+                :step="PACE_CURVE_DEPTH_STEP"
+                density="compact"
+                hide-details
+                thumb-label
+                class="jitter-slider"
+                style="min-width: 220px"
+                :disabled="isBusy || paceCurve === 'flat'"
+              />
+              <v-chip size="small" variant="tonal" color="secondary">±{{ Math.round(paceCurveDepthModel * 100) }}%</v-chip>
+            </div>
+            <div class="text-caption text-medium-emphasis mb-3">
+              形状最多偏离平均配速多少（0.15 = ±15%，默认 {{ Math.round(PACE_CURVE_DEPTH_DEFAULT * 100) }}%）。
+              <span v-if="paceCurve === 'flat'">选了「匀速」⇒ 形状恒为 1，这个滑杆不生效。</span>
+            </div>
+
+            <div class="d-flex align-center flex-wrap ga-3 mb-1">
+              <span class="text-body-2">随机抖动</span>
+              <v-slider
+                v-model="speedJitterModel"
+                :min="SPEED_JITTER_MIN"
+                :max="SPEED_JITTER_MAX"
+                :step="SPEED_JITTER_STEP"
+                density="compact"
+                hide-details
+                thumb-label
+                class="jitter-slider"
+                style="min-width: 220px"
+                :disabled="isBusy"
+              />
+              <v-chip size="small" variant="tonal" color="secondary">σ = {{ Math.round(speedJitterModel * 100) }}%</v-chip>
+            </div>
+            <div class="d-flex align-center flex-wrap ga-3 mb-1">
+              <span class="text-body-2">慢漂程度</span>
+              <v-slider
+                v-model="speedRhoModel"
+                :min="SPEED_RHO_MIN"
+                :max="SPEED_RHO_MAX"
+                :step="SPEED_RHO_STEP"
+                density="compact"
+                hide-details
+                thumb-label
+                class="jitter-slider"
+                style="min-width: 220px"
+                :disabled="isBusy || speedJitter === 0"
+              />
+              <v-chip size="small" variant="tonal" color="secondary">ρ = {{ speedRhoModel.toFixed(2) }}</v-chip>
+            </div>
+            <div class="text-caption text-medium-emphasis">
+              抖动 = 每一秒快慢之间的随机起伏（默认 {{ Math.round(SPEED_JITTER_DEFAULT * 100) }}%）；慢漂越大，
+              起伏越像"一段时间慢慢快起来再慢慢慢下去"（默认 ρ={{ SPEED_RHO_DEFAULT }}）。两者都不改总里程与平均配速。
+            </div>
+
+            <v-alert v-if="isRealPathRun" type="info" variant="tonal" density="compact" class="mt-3">
+              真实路径不重新生成轨迹 ⇒ 曲线形状对这次结算不生效（原始数据自带形状）；
+              这里的参数只影响页面上的进度动画。
+            </v-alert>
+          </v-card-text>
+        </v-card>
+
+        <!--
           🆕 2026-11-20（用户口径：页面上别堆注解，用户是用控件的）：
           原先这两段"讲道理"的卡挂在右栏按钮下面 —— 右栏被撑长、左栏空出一大块。
           现在收进左栏这张折叠面板（默认收起）：要读口径的人点开就有，不读的人眼前只有控件。
@@ -1475,6 +1579,23 @@ import {
 } from '~/utils/mp/laneProfile'
 // 🆕 2026-11-03（需求②）：GPS 抖动度的滑杆范围与唯一归一化出口
 import { DEFAULT_JITTER_SIGMA_M, JITTER_SIGMA_MAX_M, JITTER_SIGMA_MIN_M, JITTER_SIGMA_STEP_M, clampJitterSigmaM } from '~/composables/demo/state'
+// 🆕 2026-11-30（用户口径「配速曲线 + 两个滑杆」）：曲线预设与参数口径（纯模块，有单测）
+import {
+  DEFAULT_PACE_CURVE,
+  PACE_CURVES,
+  PACE_CURVE_DEPTH_DEFAULT,
+  PACE_CURVE_DEPTH_MAX,
+  PACE_CURVE_DEPTH_MIN,
+  PACE_CURVE_DEPTH_STEP,
+  SPEED_JITTER_DEFAULT,
+  SPEED_JITTER_MAX,
+  SPEED_JITTER_MIN,
+  SPEED_JITTER_STEP,
+  SPEED_RHO_DEFAULT,
+  SPEED_RHO_MAX,
+  SPEED_RHO_MIN,
+  SPEED_RHO_STEP,
+} from '~/utils/mp/paceCurve'
 // 🆕 2026-11-03（用户要求）：本地拟合度质量闸（< 0.6 判"本地校验不通过"，要求重新生成）
 import { evaluateLocalFitGate, localFitServerNote } from '~/utils/mp/localFitGate'
 
@@ -1503,6 +1624,15 @@ const {
   setLanePlan,
   jitterSigmaM,
   setJitterSigmaM,
+  /** 🆕 2026-11-30：配速曲线（低频形状）与随机抖动（高频）参数（只放跑步页、不落盘） */
+  paceCurve,
+  setPaceCurve,
+  paceCurveDepth,
+  setPaceCurveDepth,
+  speedJitter,
+  setSpeedJitter,
+  speedRho,
+  setSpeedRho,
 } = useMpDemo()
 const {
   profile: realProfile,
@@ -2372,6 +2502,41 @@ const jitterModel = computed({
     setJitterSigmaM(v)
   },
 })
+
+// 🆕 2026-11-30（用户口径「配速曲线 + 两个滑杆」）：四个控件都走 composable 的 setter（唯一归一化出口）
+const paceCurveItems = PACE_CURVES.map((c) => ({ title: c.label, value: c.id }))
+const paceCurveNote = computed(() => PACE_CURVES.find((c) => c.id === paceCurve.value)?.note ?? '')
+const paceCurveModel = computed({
+  get: () => paceCurve.value,
+  set: (v: string) => {
+    setPaceCurve(v)
+  },
+})
+const paceCurveDepthModel = computed({
+  get: () => Number(paceCurveDepth.value),
+  set: (v: number) => {
+    setPaceCurveDepth(v)
+  },
+})
+const speedJitterModel = computed({
+  get: () => Number(speedJitter.value),
+  set: (v: number) => {
+    setSpeedJitter(v)
+  },
+})
+const speedRhoModel = computed({
+  get: () => Number(speedRho.value),
+  set: (v: number) => {
+    setSpeedRho(v)
+  },
+})
+/** 「恢复默认」= 回到 `flat` / 默认幅度 / 默认抖动（不影响 GPS 抖动度与换圈图） */
+const restorePaceCurveDefaults = () => {
+  setPaceCurve(DEFAULT_PACE_CURVE)
+  setPaceCurveDepth(PACE_CURVE_DEPTH_DEFAULT)
+  setSpeedJitter(SPEED_JITTER_DEFAULT)
+  setSpeedRho(SPEED_RHO_DEFAULT)
+}
 
 // ---------------------------------------------------------------- 🆕 2026-11-03 本地拟合度质量闸
 /**

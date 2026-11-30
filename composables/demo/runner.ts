@@ -35,6 +35,7 @@ import { newLocalRecordId } from '~/utils/mp/recordState'
 import { YTU_TARGET_KM_FALLBACK, clampYtuTargetKm } from '~/utils/mp/ytuRun'
 import { toSubmitRunType, type MpRunLine, type MpScoreDetailRequest, type MpScoreRequest } from '~/src/mp/types'
 import { getActiveDeviceProfileId } from '~/utils/mp/deviceProfile'
+import { envelopeMean, normalizedSpeedEnvelope } from '~/utils/mp/paceCurve'
 import { DEMO_PASS_POINTS, demoScantronId } from '~/src/mp/demo'
 import { DEMO_STEP_M, REAL_STEP_M, TICK_MS, clampJitterSigmaM, createRunState, type DemoStateApi } from './state'
 import type { DemoRecordsApi } from './records'
@@ -55,6 +56,12 @@ let lastFitAt = 0
  * 状态在 `start()` / `reset()` 归零 ⇒ 同一局的轨迹不受上一局影响。
  */
 let simSpeedDev = 0
+
+/**
+ * 🆕 2026-11-30：本局的**配速曲线归一化分母**（`mean(f) = 1`）。
+ * 在 `start()` 里算一次、`tick()` 直接用 —— 曲线形状只与"这一局选的预设 + 幅度"有关。
+ */
+let simCurveMean = 1
 
 /** 标准正态（Box–Muller）：`Math.random()` 两次组合 */
 function nextUnitNormal(): number {
@@ -220,15 +227,27 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
     if (run.value.status !== 'running') return
     const simulatedSeconds = (TICK_MS / 1000) * run.value.speed
     /**
-     * 🆕 issue #21 第 3 项：**连续时间 OU 速度扰动**（离散精确解）。
-     * `decay = exp(-Δt/τ)`（τ = 8 s），`innovStd = σ·√(1-decay²)` 保证稳态方差恒为 σ²，
+     * 🆕 issue #21 第 3 项 + 2026-11-30 曲线：**连续时间 OU 速度扰动**（离散精确解）。
+     * `decay = exp(-Δt/τ)`，`innovStd = σ·√(1-decay²)` 保证稳态方差恒为 σ²，
      * 与倍速（`simulatedSeconds` 缩放）无关 —— 1× 与 6× 的"速度起伏形状"一致。
+     *
+     * 🆕 2026-11-30：σ / τ **由界面的两个滑杆给**（`speedJitter` / `speedRho`）；
+     * 自相关 ρ（按 1 秒步长定义）换成松弛时间 `τ = -1/ln(ρ)`（ρ=0.88 ⇒ τ≈7.8 s，与旧默认一致）。
      */
-    const decay = Math.exp(-simulatedSeconds / 8)
-    const innovStd = 0.08 * Math.sqrt(Math.max(0, 1 - decay * decay))
+    const rho = Math.min(0.98, Math.max(0.5, Number(state.speedRho.value) || 0.88))
+    const tau = -1 / Math.log(rho)
+    const sigma = Math.min(0.2, Math.max(0, Number(state.speedJitter.value) || 0))
+    const decay = Math.exp(-simulatedSeconds / tau)
+    const innovStd = sigma * Math.sqrt(Math.max(0, 1 - decay * decay))
     simSpeedDev = decay * simSpeedDev + innovStd * nextUnitNormal()
-    // 步间微扰（人每一步落点都不会完全一样）+ 总系数夹紧
-    const speedFactor = Math.max(0.75, Math.min(1.25, 1 + simSpeedDev + 0.025 * nextUnitNormal()))
+    /**
+     * 步间微扰（每一步落点都不会完全一样）+ **配速曲线**（低频形状，均值 1）+ 总系数夹紧。
+     * 曲线按 `elapsed / 计划时长` 取，与生成器用 `acc / 目标里程` 同源（同一份形状、同一个归一化分母）。
+     */
+    const plannedSeconds = run.value.plan?.durationSeconds || run.value.targetKm * run.value.paceSecPerKm || 1
+    const progress = Math.min(1, Math.max(0, run.value.elapsedS / plannedSeconds))
+    const curveFactor = normalizedSpeedEnvelope(progress, state.paceCurve.value, state.paceCurveDepth.value, simCurveMean)
+    const speedFactor = Math.max(0.72, Math.min(1.32, curveFactor * (1 + simSpeedDev + 0.25 * sigma * nextUnitNormal())))
     const metersPerSecond = (1000 / run.value.paceSecPerKm) * speedFactor
     run.value.elapsedS += simulatedSeconds
     run.value.distanceM += simulatedSeconds * metersPerSecond
@@ -531,6 +550,11 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
          * 生成器原默认值 ⇒ 没动滑杆时轨迹与旧版逐点一致）。
          */
         jitterSigmaM: clampJitterSigmaM(state.jitterSigmaM.value),
+        // 🆕 2026-11-30：配速曲线（低频形状）+ 随机抖动（高频）——与 tick() 同源
+        paceCurve: state.paceCurve.value,
+        paceCurveDepth: state.paceCurveDepth.value,
+        speedJitterRatio: state.speedJitter.value,
+        speedRho: state.speedRho.value,
         // 🆕 2026-11-03（需求②）：换圈剖面（没有就完全不传 ⇒ 走旧的"车道偏移 + 逐圈漂移"口径）
         ...(lanePlanForThisRun ? { lanePlan: lanePlanForThisRun } : {}),
         // 🆕 1.3.3：进场段（只走一次的前缀）；未设时是 undefined ⇒ 行为与旧版一致
@@ -569,6 +593,7 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
       }
       lastFitAt = 0
       simSpeedDev = 0
+      simCurveMean = envelopeMean(state.paceCurve.value, state.paceCurveDepth.value)
       refreshFitDegree(true)
       stopTimer()
       timer = setInterval(tick, TICK_MS)
@@ -770,6 +795,7 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
   const reset = () => {
     stopTimer()
     simSpeedDev = 0
+    simCurveMean = 1
     run.value = createRunState()
   }
 

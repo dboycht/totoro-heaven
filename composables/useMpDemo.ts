@@ -101,6 +101,20 @@ export function useMpDemo() {
     setLanePlan: state.setLanePlan,
     jitterSigmaM: state.jitterSigmaM,
     setJitterSigmaM: state.setJitterSigmaM,
+    /**
+     * 🆕 2026-11-30（用户口径「配速曲线 + 两个滑杆」）：
+     *   · `paceCurve` / `paceCurveDepth` —— 全程速度轮廓（慢启动/负分割/正分割/中段加速）；
+     *   · `speedJitter` / `speedRho`     —— 高频随机抖动的幅度与自相关。
+     * ⚠️ 与 GPS 抖动度同一套"只放跑步页、不落盘"的做法；**报文口径一个字不变**。
+     */
+    paceCurve: state.paceCurve,
+    setPaceCurve: state.setPaceCurve,
+    paceCurveDepth: state.paceCurveDepth,
+    setPaceCurveDepth: state.setPaceCurveDepth,
+    speedJitter: state.speedJitter,
+    setSpeedJitter: state.setSpeedJitter,
+    speedRho: state.speedRho,
+    setSpeedRho: state.setSpeedRho,
     records: records.records,
     term: records.term,
     stats: records.stats,

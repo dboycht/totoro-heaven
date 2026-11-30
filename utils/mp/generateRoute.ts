@@ -17,6 +17,15 @@
 import { distanceMeters, calculateRouteSimilarity, pointToSegmentDistance, type LatLng } from './routeSimilarity'
 // 🆕 2026-11-03（1.3.6 需求②）「每轮换圈」：剖面求值/道次→ratio 都在纯模块里（有单测）
 import { laneAtU, laneRatioExact } from './laneProfile'
+import {
+  DEFAULT_PACE_CURVE,
+  PACE_CURVE_DEPTH_DEFAULT,
+  SPEED_JITTER_DEFAULT,
+  SPEED_RHO_DEFAULT,
+  envelopeMean,
+  normalizedSpeedEnvelope,
+  type PaceCurveId,
+} from './paceCurve'
 
 export interface CorridorOptions {
   /** 目标里程（公里） */
@@ -134,6 +143,16 @@ export interface CorridorOptions {
   speedJitterRatio?: number
   /** 纵向速度扰动的**步间自相关** ρ ∈ [0, 1)，默认 0.88（≈ 相关系数 0.88/步，慢漂约 8 步一周期） */
   speedRho?: number
+  /**
+   * 🆕 2026-11-30（用户口径「配速曲线」）：**全程速度轮廓预设**（低频趋势）。
+   *
+   * 随机抖动只造"高频起伏"，曲线负责"热身慢 / 后程快 / 后程掉速 / 中段加速"这类低频形状。
+   * 口径见 `utils/mp/paceCurve.ts`：**乘性 + 零均值 + 有界** —— 只改点怎么分布，
+   * 平均配速 / 总时长 / 拟合度一个字都不变。缺省 `flat`（= 旧行为逐字不变）。
+   */
+  paceCurve?: PaceCurveId
+  /** 曲线幅度（0~0.15，默认 0.06）；`paceCurve: 'flat'` 时无意义 */
+  paceCurveDepth?: number
 }
 
 export interface GeneratedRoute {
@@ -287,8 +306,10 @@ export function generateCorridorRoute(officialRoute: LatLng[], options: Corridor
     smoothRoute = 2,
     arcLockedJitter = true,
     leadIn,
-    speedJitterRatio = 0.1,
-    speedRho = 0.88,
+    speedJitterRatio = SPEED_JITTER_DEFAULT,
+    speedRho = SPEED_RHO_DEFAULT,
+    paceCurve = DEFAULT_PACE_CURVE,
+    paceCurveDepth = PACE_CURVE_DEPTH_DEFAULT,
   } = options
 
   if (!officialRoute || officialRoute.length < 2) {
@@ -304,8 +325,13 @@ export function generateCorridorRoute(officialRoute: LatLng[], options: Corridor
    * 🆕 issue #21 第 3 项：纵向速度扰动的幅度与自相关（非法/负数一律当 0 ⇒ 旧行为）。
    * 慢/快两成分的方差按 0.8 / 0.2 分配 ⇒ 总标准差 ≈ `speedSigma`。
    */
-  const speedSigma = Math.max(0, Number.isFinite(speedJitterRatio) ? speedJitterRatio : 0.1)
-  const clampedSpeedRho = Math.min(0.99, Math.max(0, Number.isFinite(speedRho) ? speedRho : 0.88))
+  const speedSigma = Math.max(0, Number.isFinite(speedJitterRatio) ? speedJitterRatio : SPEED_JITTER_DEFAULT)
+  const clampedSpeedRho = Math.min(0.99, Math.max(0, Number.isFinite(speedRho) ? speedRho : SPEED_RHO_DEFAULT))
+  /**
+   * 🆕 2026-11-30：**配速曲线的归一化分母**（`mean(f) = 1`）。
+   * 在 `buildTrajectory` 外算一次（重试档位共用同一形状；不用每个候选重复积分）。
+   */
+  const curveMean = envelopeMean(paceCurve, paceCurveDepth)
 
   const route = officialRoute.map((p) => ({
     latitude: Number(p.latitude),
@@ -778,8 +804,14 @@ export function generateCorridorRoute(officialRoute: LatLng[], options: Corridor
       })
     }
     while (acc < targetM) {
-      // 🆕 issue #21 第 3 项：步长带正态波动（累积里程仍按真实几何累计，最终 `km` 不受影响）
-      p += stepM * nextSpeedFactor()
+      /**
+       * 🆕 2026-11-30：步长 = `stepM` × **配速曲线**（低频形状，归一化到均值 1）
+       * × **随机抖动**（高频）。两者都只改"点怎么分布"：`acc` 仍按真实几何累计，
+       * 循环仍在 `acc >= targetM` 时停 ⇒ 总里程 / 平均配速 / 拟合度不受影响。
+       * 曲线按**已走完的比例**取（`acc/targetM`），与模拟跑表 tick 里用 `elapsed/duration` 同源。
+       */
+      const progress = targetM > 0 ? Math.min(1, Math.max(0, acc / targetM)) : 0
+      p += stepM * normalizedSpeedEnvelope(progress, paceCurve, paceCurveDepth, curveMean) * nextSpeedFactor()
 
       /**
        * 🆕 2026-10-30（1.3.3）**进场段只走一次**：
