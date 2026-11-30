@@ -8,7 +8,7 @@
  * 逆向依据：`_mp-analyze/小程序逆向分析.md` 第 5.2 节（速度阈值）与第 5.4 节（cheatScore）
  */
 
-import { pathLengthMeters, type LatLng } from './routeSimilarity'
+import { distanceMeters, pathLengthMeters, type LatLng } from './routeSimilarity'
 
 /** 秒 → HH:mm:ss */
 export function formatDuration(totalSeconds: number): string {
@@ -228,16 +228,72 @@ export function formatClock(ms: number): string {
  *
  * 时间按「1 秒 1 点」均匀铺开（首点=起跑时刻，末点=结束时刻），与小程序 ~1Hz 的真实采样一致。
  */
+export interface PointTimeOptions {
+  /**
+   * 🆕 2026-11-30（真实路径"断点补时"）：**段距离超过这个阈值就按距离折算秒数**（米）。
+   *
+   * 为什么需要：真跑归档**只有坐标、没有逐点时间**；回放时若按序号均分时间，
+   * 一个 30~90 m 的 GPS 断点会被压进 1~2 秒 ⇒ 几十 m/s 的飞点（实测 22 条归档里最长 87.8 m）。
+   * 断点段按**平均速度**折算秒数，就等价于"那几十米确实是慢慢走过去的"，瞬时速度回到正常范围。
+   * 传 `Infinity`/0/负数 ⇒ 关掉，退回旧的"按序号均分"。
+   */
+  gapThresholdM?: number
+  /** 断点段折算用的速度（m/s）；缺省 = 全程平均速度（= 总距离 ÷ 总时长） */
+  gapSpeedMps?: number
+}
+
 export function withPointTimes<T extends { latitude: number; longitude: number }>(
   points: T[],
   startMs: number,
   durationSeconds: number,
+  options: PointTimeOptions = {},
 ): (T & { time: string })[] {
   const n = points.length
   if (!n) return []
   const span = Math.max(0, Math.round(durationSeconds))
-  return points.map((p, i) => {
-    const at = n === 1 ? 0 : Math.round((span * i) / (n - 1))
-    return { ...p, time: formatClock(startMs + at * 1000) }
-  })
+
+  /** 旧的等分口径：`at_i = span·i/(n-1)`（**点数=时长+1 时就是严格 1 秒 1 点**） */
+  const evenly = (i: number) => (n === 1 ? 0 : Math.round((span * i) / (n - 1)))
+
+  const threshold = Number(options.gapThresholdM ?? 8)
+  if (!(threshold > 0) || !Number.isFinite(threshold) || n < 3 || !(span > 0)) {
+    return points.map((p, i) => ({ ...p, time: formatClock(startMs + evenly(i) * 1000) }))
+  }
+
+  /** ① 逐段距离（用来识别"真丢点"造成的长跳段） */
+  const steps: number[] = []
+  let total = 0
+  for (let i = 1; i < n; i++) {
+    const d = distanceMeters(points[i - 1]!.latitude, points[i - 1]!.longitude, points[i]!.latitude, points[i]!.longitude)
+    steps.push(Number.isFinite(d) ? d : 0)
+    total += Number.isFinite(d) ? d : 0
+  }
+  const isGap = steps.map((d) => d > threshold)
+  const gapCount = isGap.filter(Boolean).length
+  if (!gapCount || !(total > 0)) {
+    return points.map((p, i) => ({ ...p, time: formatClock(startMs + evenly(i) * 1000) }))
+  }
+
+  /** ② 断点段按速度折算用时，其余段均分剩余时间（加起来仍等于 span） */
+  const avgSpeed = total / span
+  const gapSpeed = Number(options.gapSpeedMps) > 0 ? Number(options.gapSpeedMps) : avgSpeed
+  let gapTime = 0
+  for (let i = 0; i < steps.length; i++) if (isGap[i]) gapTime += steps[i]! / gapSpeed
+  // 断点"太慢"会把整段时长吃光（平均速度估偏/点太少）⇒ 退回等分，绝不产出负的每段时长
+  if (!(gapTime < span * 0.95)) {
+    return points.map((p, i) => ({ ...p, time: formatClock(startMs + evenly(i) * 1000) }))
+  }
+  const restCount = steps.length - gapCount
+  const perStep = restCount > 0 ? (span - gapTime) / restCount : 0
+
+  /** ③ 累计（浮点）→ 取整 → 夹到 [0, span]，末点强制等于起跑+时长 */
+  let cursor = 0
+  const out: (T & { time: string })[] = [{ ...points[0]!, time: formatClock(startMs) }]
+  for (let i = 0; i < steps.length; i++) {
+    cursor += isGap[i] ? steps[i]! / gapSpeed : perStep
+    const at = Math.max(0, Math.min(span, Math.round(cursor)))
+    out.push({ ...points[i + 1]!, time: formatClock(startMs + at * 1000) })
+  }
+  out[out.length - 1] = { ...points[n - 1]!, time: formatClock(startMs + span * 1000) }
+  return out
 }

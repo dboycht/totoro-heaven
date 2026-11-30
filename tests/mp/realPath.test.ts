@@ -897,7 +897,7 @@ test('realPathTrimText：裁了报数量、没裁如实说原因（不粉饰）'
  *
  * 用户原话："添加插值算法，在保证原版的前提下，对数据点进行重插值处理；也就是整体为连续的线，
  *  你写个算法让最终的轨迹和原版差不多，但是数据点发生变化。"
- * 确认过的参数：点距按本机 22 条真实路径实测（均值 3.42 m、逐段 ±30%）；复现 0~2 处 10~30 m 断点；
+ * 确认过的参数：点距按本机 22 条真实路径实测（均值 3.42 m、逐段 ±30%）；断点按同批实测校准（0~3 处、10~90 m）；
  *  点严格落在原折线上（不加横向噪声）。
  * ══════════════════════════════════════════════════════════════════════════ */
 
@@ -944,11 +944,26 @@ test('resampleRealPath：步长按实测密度（均值≈3.42、逐段 ±30%）
   assert.ok(min >= 3.42 * 0.7 - 0.05 && max <= 3.42 * 1.3 + 0.05, `步长范围 ${min.toFixed(2)}~${max.toFixed(2)} 越界`)
 })
 
-test('resampleRealPath：断点 0~2 处、10~30 m；gapMaxCount=0 时一处都没有', () => {
+test('resampleRealPath：断点 0~3 处（按 22 条实测校准）、10~90 m；gapMaxCount=0 时一处都没有', () => {
   const points = straight(3270)
   const counts = new Set<number>()
-  for (let i = 0; i < 20; i++) counts.add(resampleRealPath(points, {}).gapCount)
-  assert.deepEqual([...counts].sort(), [0, 1, 2], `20 次里断点数应覆盖 0/1/2，实际 ${[...counts].join(',')}`)
+  let gaps = 0
+  let rare = 0
+  const draws = 200
+  for (let i = 0; i < draws; i++) {
+    const plan = resampleRealPath(points, {})
+    counts.add(plan.gapCount)
+    gaps += plan.gapCount
+    for (let k = 1; k < plan.points.length; k++) {
+      if (pathLengthM([plan.points[k - 1]!, plan.points[k]!]) > 35) rare++
+    }
+  }
+  // 实测：22 条归档 = 10 条无断点 / 9 条 1 处 / 2 条 2 处 / 1 条 3 处（均值 0.73）
+  assert.ok(counts.has(0) && counts.has(1), `断点数应覆盖 0/1，实际 ${[...counts].join(',')}`)
+  assert.ok(counts.has(2), `断点数应出现 2（概率约 10%），实际 ${[...counts].join(',')}`)
+  const meanGaps = gaps / draws
+  assert.ok(meanGaps > 0.45 && meanGaps < 1.1, `200 次的平均断点数 ${meanGaps.toFixed(2)} 应接近实测 0.73`)
+  assert.ok(rare > 0, '从未出现过 >35 m 的罕见长断点 —— 与实测（最长 87.8 m）不符')
   const none = resampleRealPath(points, { gapMaxCount: 0 })
   assert.equal(none.gapCount, 0)
   // 有断点时一定出现 ≥10 m 的跳点

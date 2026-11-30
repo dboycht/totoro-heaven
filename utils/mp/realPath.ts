@@ -402,12 +402,12 @@ export function realPathTrimText(plan: RealPathTrimPlan | null | undefined): str
  * 用户原话："添加插值算法，在保证原版的前提下，对数据点进行重插值处理；也就是整体为连续的线，
  *  你写个算法让最终的轨迹和原版差不多，但是数据点发生变化。"
  * 追加确认：① 点间距按**本机 22 条真实路径的实测密度**（均值 3.42 m、逐段 ±30%）；
- *  ② 复现真实数据里的**偶发断点**（0~2 处、10~30 m）；③ 点**严格落在原折线上**（不加横向噪声）。
+ *  ② 复现真实数据里的**偶发断点**（0~3 处、10~90 m，按 22 条实测校准）；③ 点**严格落在原折线上**（不加横向噪声）。
  *
  * ## 算法（线性弧长重采样，纯函数）
  *   ① 累计弧长 `cum[i]`；
  *   ② 按"目标步数 = 总长 ÷ 3.42 m"生成每段步长，逐段在 [0.7, 1.3] 倍之间随机；
- *   ③ 随机挑 0~2 段改成 10~30 m 的**断点**（模拟 GPS 丢点）；
+ *   ③ 随机挑 0~3 段改成 10~90 m 的**断点**（模拟 GPS 丢点，分布按 22 条实测校准）；
  *   ④ **整体按比例缩放**，让所有步长之和精确等于原长 ⇒ 首尾点与原版完全重合、总长不变；
  *   ⑤ 在每个弧长位置线性插值出坐标（落点一定在原折线上，曲线形状不变）。
  *
@@ -417,10 +417,22 @@ export function realPathTrimText(plan: RealPathTrimPlan | null | undefined): str
 /** 实测：本机 22 条真实路径的点距均值（米）与逐段相对抖动（±30%） */
 export const REAL_PATH_RESAMPLE_STEP_M = 3.42
 export const REAL_PATH_RESAMPLE_STEP_SPREAD = 0.3
-/** 断点：每场 0~2 处、每处 10~30 m（实测 22 场共 13 处 >10 m 的跳点，最大 87.8 m） */
-export const REAL_PATH_RESAMPLE_GAP_MAX_COUNT = 2
+/** 断点：每场 0~3 处、每处 10~90 m（实测 22 场共 16 处 >10 m 的跳点，最大 87.8 m） */
+/**
+ * 🆕 2026-11-30（按本机 22 条真实归档实测校准）：**断点（真丢点）的分布**
+ *
+ * 实测：22 条里 10 条完全没有断点、9 条 1 处、2 条 2 处、1 条 3 处（共 16 处 / 21,814 步 = 0.07%）；
+ * 尺寸：10~30 m 常见，少数 31~45 m，最长 **87.8 m**（另见 `_mp-analyze` 与 logs 2026-11-30 那一轮）。
+ * ⇒ 抽签：0 处 50% / 1 处 36% / 2 处 10% / 3 处 4%（均值 ≈ 0.73，与实测 16/22 一致）；
+ *    尺寸：85% 落在 10~30 m，15% 落在 30~90 m。
+ */
+export const REAL_PATH_RESAMPLE_GAP_MAX_COUNT = 3
 export const REAL_PATH_RESAMPLE_GAP_MIN_M = 10
-export const REAL_PATH_RESAMPLE_GAP_MAX_M = 30
+export const REAL_PATH_RESAMPLE_GAP_COMMON_MAX_M = 30
+export const REAL_PATH_RESAMPLE_GAP_RARE_MAX_M = 90
+export const REAL_PATH_RESAMPLE_GAP_RARE_PROB = 0.15
+/** 兼容旧名：常见断点的上限（= 30 m） */
+export const REAL_PATH_RESAMPLE_GAP_MAX_M = REAL_PATH_RESAMPLE_GAP_COMMON_MAX_M
 
 export interface RealPathResamplePlan {
   /** 重采样后的点列（首尾与原版完全重合） */
@@ -458,7 +470,7 @@ function pointAtArcLength(list: RealPathPoint[], cum: number[], d: number): Real
  *
  * 判据：
  *   · 首点 = 原点列第 0 点、尾点 = 原点列最后一点（总长精确不变）；
- *   · 每段在 `stepMean × [0.7, 1.3]` 内随机，另有 0~2 段是 10~30 m 的断点；
+ *   · 每段在 `stepMean × [0.7, 1.3]` 内随机，另有 0~3 段是 10~90 m 的断点；
  *   · 点数 ≈ 总长 ÷ stepMean（3.2 km ⇒ 约 930~950 点，与真实数据 886~1183 同量级）。
  */
 export function resampleRealPath(
@@ -494,22 +506,37 @@ export function resampleRealPath(
   const spread = Math.min(0.9, Math.max(0, Number(opts.stepSpread ?? REAL_PATH_RESAMPLE_STEP_SPREAD)))
   const gapMaxCount = Math.max(0, Math.min(10, Math.round(Number(opts.gapMaxCount ?? REAL_PATH_RESAMPLE_GAP_MAX_COUNT))))
   const gapMin = Math.max(stepMean * 2, Number(opts.gapMinM ?? REAL_PATH_RESAMPLE_GAP_MIN_M))
-  const gapMax = Math.max(gapMin, Number(opts.gapMaxM ?? REAL_PATH_RESAMPLE_GAP_MAX_M))
+  const gapCommonMax = Math.max(gapMin, Number(opts.gapMaxM ?? REAL_PATH_RESAMPLE_GAP_COMMON_MAX_M))
+  const gapRareMax = Math.max(gapCommonMax, REAL_PATH_RESAMPLE_GAP_RARE_MAX_M)
 
   /** ② 先按目标步数铺一段段步长 */
   const count = Math.max(2, Math.round(total / stepMean))
   const steps: number[] = []
   for (let i = 0; i < count; i++) steps.push(stepMean * (1 - spread + rng() * 2 * spread))
 
-  /** ③ 随机挑 0~gapMaxCount 段改成断点（落在中间段，避免把首尾吃掉） */
-  const gapCount = count > 4 ? Math.floor(rng() * (gapMaxCount + 1)) : 0
+  /**
+   * ③ 随机挑 0~gapMaxCount 段改成断点（落在中间段，避免把首尾吃掉）。
+   * 抽签分布按实测校准（见 `REAL_PATH_RESAMPLE_GAP_*` 的注释）：0/1/2/3 处 = 50%/36%/10%/4%。
+   */
+  const pickGapCount = (): number => {
+    const r = rng()
+    if (r < 0.5) return 0
+    if (r < 0.86) return 1
+    if (r < 0.96) return 2
+    return 3
+  }
+  const gapCount = count > 4 ? Math.min(gapMaxCount, pickGapCount()) : 0
   const used = new Set<number>()
   for (let g = 0; g < gapCount; g++) {
     let idx = 1 + Math.floor(rng() * Math.max(1, count - 2))
     for (let guard = 0; guard < 8 && used.has(idx); guard++) idx = 1 + Math.floor(rng() * Math.max(1, count - 2))
     if (used.has(idx)) continue
     used.add(idx)
-    steps[idx] = gapMin + rng() * (gapMax - gapMin)
+    // 尺寸：85% 10~30 m，15% 30~90 m（实测有 87.8 m 的长断点）
+    const rare = rng() < REAL_PATH_RESAMPLE_GAP_RARE_PROB
+    steps[idx] = rare
+      ? gapCommonMax + rng() * (gapRareMax - gapCommonMax)
+      : gapMin + rng() * (gapCommonMax - gapMin)
   }
 
   /** ④ 整体按比例缩放 ⇒ 步长之和精确等于原长（首尾点不动） */
