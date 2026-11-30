@@ -73,20 +73,45 @@ test('形状方向：慢启动前段慢、负分割后段快、正分割后段�
   // flat：处处 1
   for (const t of [0, 0.25, 0.5, 0.75, 1]) assert.equal(rawSpeedEnvelope(t, 'flat', d), 1)
 
-  // 慢启动：t=0 最慢，t>=0.2 回到 1
+  // 慢启动：t=0 最慢，平滑收敛到 1（**不再**在某一点突然切换 —— 用户 2026-11-30 反馈"突兀"）
   assert.ok(rawSpeedEnvelope(0, 'warmup', d) < rawSpeedEnvelope(0.1, 'warmup', d), '慢启动应从最慢开始加速')
-  assert.equal(rawSpeedEnvelope(0.2, 'warmup', d), 1)
-  assert.equal(rawSpeedEnvelope(0.9, 'warmup', d), 1)
+  assert.ok(rawSpeedEnvelope(0.1, 'warmup', d) < rawSpeedEnvelope(0.35, 'warmup', d), '过渡应是渐变')
+  assert.equal(rawSpeedEnvelope(1, 'warmup', d), 1, '过渡完成后回到 1')
+  for (let i = 1; i <= 40; i++) {
+    assert.ok(rawSpeedEnvelope(i / 40, 'warmup', d) >= rawSpeedEnvelope((i - 1) / 40, 'warmup', d) - 1e-12, '慢启动应单调不减（不许来回抖）')
+  }
+
+  // 休闲典型：起跑偏慢 + 末段掉速（两端都低于中段）
+  const nat = (t: number) => rawSpeedEnvelope(t, 'natural', d)
+  assert.ok(nat(0) < nat(0.4), '休闲典型：起跑应慢于中段')
+  assert.ok(nat(1) < nat(0.5), '休闲典型：末段应慢于中段')
 
   // 负分割：单调升；正分割：单调降
   assert.ok(rawSpeedEnvelope(0, 'negative', d) < rawSpeedEnvelope(1, 'negative', d))
   assert.ok(rawSpeedEnvelope(0, 'positive', d) > rawSpeedEnvelope(1, 'positive', d))
+  for (let i = 1; i <= 40; i++) {
+    assert.ok(rawSpeedEnvelope(i / 40, 'negative', d) >= rawSpeedEnvelope((i - 1) / 40, 'negative', d) - 1e-12)
+    assert.ok(rawSpeedEnvelope(i / 40, 'positive', d) <= rawSpeedEnvelope((i - 1) / 40, 'positive', d) + 1e-12)
+  }
 
   // 中段加速：中点最高，两端回到 1
   const mid = rawSpeedEnvelope(0.5, 'surge', d)
   assert.ok(mid > rawSpeedEnvelope(0, 'surge', d), '中段加速应比起点快')
   assert.ok(mid > rawSpeedEnvelope(1, 'surge', d), '中段加速应比终点快')
   assert.ok(rawSpeedEnvelope(0, 'surge', d) < 1.001 && rawSpeedEnvelope(1, 'surge', d) > 0.999)
+})
+
+test('平滑度：每个预设逐点变化足够小 —— 图上不能出现折角（用户 2026-11-30 反馈"突兀"）', () => {
+  const d = 0.12
+  const n = 1000
+  for (const c of PACE_CURVES) {
+    let maxStep = 0
+    for (let i = 1; i <= n; i++) {
+      maxStep = Math.max(maxStep, Math.abs(rawSpeedEnvelope(i / n, c.id, d) - rawSpeedEnvelope((i - 1) / n, c.id, d)))
+    }
+    // 分段线性（旧实现）在拐点处会有一个 0.2d 级的跳变；平滑函数每 0.1% 步长的变化应远小于它
+    assert.ok(maxStep < 0.0015, `${c.id} 逐点最大变化 ${maxStep.toFixed(5)} 过大 ⇒ 曲线有折角`)
+  }
 })
 
 test('零均值：每个预设归一化后采样均值 = 1（±0.5%）—— 这决定"总时长不变"', () => {

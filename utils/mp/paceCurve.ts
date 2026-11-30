@@ -19,7 +19,7 @@
  */
 
 /** 配速曲线预设 id（存 localStorage / 生成器参数，**改名 = 旧设置回落默认**） */
-export type PaceCurveId = 'flat' | 'warmup' | 'negative' | 'positive' | 'surge'
+export type PaceCurveId = 'flat' | 'warmup' | 'natural' | 'negative' | 'positive' | 'surge'
 
 export interface PaceCurveDef {
   id: PaceCurveId
@@ -31,11 +31,12 @@ export interface PaceCurveDef {
 
 /** 预设表（顺序 = 下拉顺序；`flat` 必须存在 —— 它是"关掉曲线形状"的安全默认） */
 export const PACE_CURVES: readonly PaceCurveDef[] = [
-  { id: 'flat', label: '匀速（只有随机抖动）', note: '全程围绕平均配速随机起伏，没有趋势。最保守的一档。' },
-  { id: 'warmup', label: '慢启动（前 20% 偏慢）', note: '起步慢一些，热身之后回到平均配速。像多数人刚出楼门的那种跑法。' },
-  { id: 'negative', label: '负分割（后程更快）', note: '起跑偏慢、越跑越快。认真跑的人常见的形状。' },
-  { id: 'positive', label: '正分割（后程掉速）', note: '起跑偏快、末段掉速。体力分配一般的那种跑法。' },
-  { id: 'surge', label: '中段加速', note: '中段（约全程一半）短暂提速，前后回到平均配速。' },
+  { id: 'flat', label: '匀速（只有随机抖动）', note: '全程围绕平均配速随机起伏，没有趋势。最保守、也最"像认真跑"的一档。' },
+  { id: 'warmup', label: '慢启动（平滑收敛）', note: '起步慢一些、平滑过渡到平均配速（不是到某个点突然切换）。对应"前 1~3 公里先热身"的常见做法。' },
+  { id: 'natural', label: '休闲典型（慢启动 + 末段微降）', note: '起步偏慢、中段稳住、最后 20% 略掉速 —— 大众跑者最常见的形状（轻度正分割）。' },
+  { id: 'negative', label: '负分割（后程更快）', note: '起跑偏慢、越跑越快，平滑的 S 形。水平较好的跑者才跑得出来。' },
+  { id: 'positive', label: '正分割（后程明显掉速）', note: '起跑偏快、后半程明显掉速。研究里这种跑法成绩最差，但确实常见。' },
+  { id: 'surge', label: '中段加速', note: '中段（约全程一半）短暂提速，前后回到平均配速。像是被同伴带快了一段。' },
 ] as const
 
 /** 默认预设：`flat`（不选曲线时行为与旧版逐字一致） */
@@ -89,26 +90,44 @@ export function normalizePaceCurveId(raw: unknown): PaceCurveId {
   return PACE_CURVES.some((c) => c.id === id) ? id : DEFAULT_PACE_CURVE
 }
 
+/** 平滑阶跃（Hermite：两端一阶导为 0 ⇒ 曲线在衔接处**没有折角**） */
+const smoothstep = (edge0: number, edge1: number, x: number): number => {
+  if (!(edge1 > edge0)) return x >= edge1 ? 1 : 0
+  const u = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)))
+  return u * u * (3 - 2 * u)
+}
+
 /**
  * **未归一化**的速度系数（`t` = 0..1 的进度；`depth` = 形状幅度）。
  *
  * 用速度（而不是配速）做乘性，因为轨迹推进是按"一步走多远"算的：
  * 速度快 ⇒ 步长大 ⇒ 同样的 1 秒间隔里点距更大。
+ *
+ * ⚠️ **全部用平滑函数**（smoothstep / tanh / 高斯），不用"到某一点就切换"的分段线性：
+ *    分段线性在拐点处一阶导突变，图上就是一道折角（2026-11-30 用户反馈"有点突兀"）。
+ *    真实配速不会在某一秒突然从慢变快 —— 生理上是渐变的。
  */
 export function rawSpeedEnvelope(t: number, curve: PaceCurveId = DEFAULT_PACE_CURVE, depth = PACE_CURVE_DEPTH_DEFAULT): number {
   const x = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0
   const d = Number.isFinite(depth) ? Math.min(0.25, Math.max(0, depth)) : 0
   if (!(d > 0)) return 1
   switch (curve) {
-    /** 慢启动：前 20% 线性偏慢，之后回到 1（归一化后后段会略高于 1） */
+    /** 慢启动：从 `1-d` 平滑收敛到 1（约前 35% 完成过渡，两端导数为 0 ⇒ 无折角） */
     case 'warmup':
-      return x < 0.2 ? 1 - d * (1 - x / 0.2) : 1
-    /** 负分割：从 `1-d` 线性升到 `1+d`（均值为 1，不用归一化也不偏） */
+      return 1 - d * (1 - smoothstep(0, 0.35, x))
+    /**
+     * 休闲典型：慢启动 + 末段轻微掉速（**轻度正分割**）。
+     * 依据：大众跑者（>4:30 完赛）只有 19.6% 是匀速、37.1% 是明显正分割；
+     * "起跑偏慢 → 中段稳 → 末段略掉"是这群人里最常见也最自然的形状。
+     */
+    case 'natural':
+      return 1 - d * (1 - smoothstep(0, 0.3, x)) - 0.6 * d * smoothstep(0.65, 1, x)
+    /** 负分割：平滑 S 形（`tanh`），端点恰好 ±d（对称 ⇒ 均值本来就是 1） */
     case 'negative':
-      return 1 + d * (2 * x - 1)
-    /** 正分割：从 `1+d` 线性降到 `1-d` */
+      return 1 + (d * Math.tanh(2.5 * (x - 0.5))) / Math.tanh(1.25)
+    /** 正分割：负分割镜像（平滑，同样端点 ±d） */
     case 'positive':
-      return 1 - d * (2 * x - 1)
+      return 1 - (d * Math.tanh(2.5 * (x - 0.5))) / Math.tanh(1.25)
     /** 中段加速：高斯钟形，峰值在 50% 处（宽约 ±15%） */
     case 'surge': {
       const k = (x - 0.5) / 0.15
