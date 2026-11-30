@@ -4,8 +4,7 @@
  *
  * 软件对外的**唯一表面**：未解锁时打开软件（`/`）会被送到这里。
  *
- * 本页装配（1.3.5 第二批）：
- *   - 开场公告 `GameGuideModal`（每次进页都弹）；
+ * 本页装配（1.3.5 第二批；2026-11-30 起**不再有开场公告弹窗**，进页直接开玩）：
  *   - 成就触发点五处：作弊码（unlock）→「黑暗中的响指」、67 / 325 / 350 里程碑（achieve）、
  *     通关后输入名字「郑永康」→「kskblzdjd」；解锁状态持久（localStorage），
  *     toast 队列在**全局**（app.vue）——跳转工作台也不丢；
@@ -187,9 +186,6 @@ useHead({ title: '龙猫天堂' })
         </div>
       </div>
     </transition>
-
-    <!-- 开场公告（每次进入游戏页都弹，见 GameGuideModal） -->
-    <GameGuideModal />
 
     <!-- 成就/排行榜面板（隐藏式成就：未解锁只显示灰色问号块） -->
     <AchievementPanel :open="panelOpen" @close="onPanelToggle" />

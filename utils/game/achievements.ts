@@ -1,9 +1,9 @@
 /**
- * 游戏引导：通关目标 + 成就系统 + 开场公告（2026-11-01，1.3.5 第二批）
+ * 游戏引导：通关目标 + 成就系统（2026-11-01，1.3.5 第二批）
  *
  * ## 为什么收口成一个纯模块
- *   - 分数换算、通关阈值、成就阈值有单测（`tests/mp/gameGuide.test.ts`）盯着，数字不许被随手改；
- *   - 弹窗与成就的**用户可见文案**只有这一份来源，页面组件只渲染不自带文案
+ *   - 分数换算、通关阈值、成就阈值有单测（`tests/mp/gameAchievements.test.ts`）盯着，数字不许被随手改；
+ *   - 成就的**用户可见文案**只有这一份来源，页面组件只渲染不自带文案
  *     （与 `src/mp/releaseArt.ts` 收口版本文案是同一个思路）。
  *
  * ## 分数口径
@@ -12,8 +12,7 @@
  * 改了换算就和原版 HUD 显示对不上）。
  *
  * ## 交互口径（2026-11-01 用户指令，第二批）
- *   1. 开场公告改两行（游玩后可离开 / 不知道的话去 GitHub 讨论区）；每次进游戏页都弹；
- *   2. 成绩上限 300 → **350**，达到 350 即通关；
+ *   1. 成绩上限 300 → **350**，达到 350 即通关；
  *   3. 成就四枚：67 分「Six Seven！」、325 分「已完成今日325大学习」、350 通关「结束了？」、
  *      通关后输入名字「郑永康」→ 隐藏成就「kskblzdjd」；
  *   4. 成就显示栏 + 排行榜（本机 localStorage，不上传）。
@@ -34,21 +33,6 @@ export function scoreFromDistance(distance: number): number {
 export function isWinScore(score: number): boolean {
   return score >= WIN_SCORE
 }
-
-/** 开场公告弹窗的文案（2026-11-01 用户指定两行，逐字不得改动） */
-export const GUIDE_MODAL = {
-  title: '公告',
-  /** 第一行：认为这是小游戏的人，玩完可以走 */
-  line1: '如果你认为本项目是一款小游戏的话，那么你可以在游玩后离开',
-  /** 第二行拆三段（linkText 渲染成可点击链接，指向讨论区） */
-  line2Before: '如果你并不知道本项目是什么的话，欢迎前往',
-  linkText: 'GitHub讨论区',
-  line2After: '了解更多详情',
-  /** 确认按钮 */
-  button: '我已知晓',
-  /** 讨论区地址（GitHub Discussions；仓库若未开启讨论区需先在仓库设置里开启） */
-  discussionsUrl: 'https://github.com/dboycht/totoro-heaven/discussions',
-} as const
 
 /** toast 顶部小字（Minecraft 风格的黄字标题，全成就统一） */
 export const ACHIEVEMENT_HEADER = '成就已达成！'

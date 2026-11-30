@@ -99,7 +99,7 @@ export function useVersionNotes(): UseVersionNotesReturn {
   })
 
   /**
-   * 彩蛋页 `/play` 上不弹（那里有自己的开场公告）；解锁后走到正式页面再弹。
+   * 彩蛋页 `/play` 上不弹（那是游戏本体，不叠任何弹窗）；解锁后走到正式页面再弹。
    * 所以这里盯路由：一旦离开 `/play` 且这版还没看过 ⇒ 补弹一次。
    */
   watch(

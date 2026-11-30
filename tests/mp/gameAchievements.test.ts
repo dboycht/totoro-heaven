@@ -1,11 +1,14 @@
 /**
- * 游戏引导单测（2026-11-01，1.3.5 第二批）
+ * 游戏成就/分数单测（2026-11-01，1.3.5 第二批）
  *
  * 钉住四件事：
  *   ① 通关阈值 350 与分数换算口径（0.025 = Chromium 原版 `DistanceMeter.config.COEFFICIENT`）；
- *   ② 开场公告两行正文与用户原话逐字一致（2026-11-01 第二批改口，不许被随手改写）；
- *   ③ 五枚成就：阈值、名字逐字、id 唯一、隐藏成就触发常量（「郑永康」）；
- *   ④ 隐藏式成就的"全量可解"不变量：每枚都有 title 与 hint（解锁后面板能亮出内容）。
+ *   ② 五枚成就：阈值、名字逐字、id 唯一、隐藏成就触发常量（「郑永康」）；
+ *   ③ 隐藏式成就的"全量可解"不变量：每枚都有 title 与 hint（解锁后面板能亮出内容）；
+ *   ④ 成就图标路径必须按 id 命名（换 logo 同名覆盖即可）。
+ *
+ * ⚠️ 2026-11-30：开场公告弹窗按用户要求**整体删除**（含文案常量与讨论区链接），
+ *    本文件随之删掉那三条公告断言（原文件名为 `gameGuide.test.ts`）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,7 +17,6 @@ import {
   ACHIEVEMENT_SECRET_ID,
   ACHIEVEMENTS,
   ACHIEVEMENT_WIN,
-  GUIDE_MODAL,
   SCORE_COEFFICIENT,
   SECRET_ACHIEVEMENT_NAME,
   THRESHOLD_ACHIEVEMENTS,
@@ -45,22 +47,6 @@ test('通关判定：达到即过，未达到不算', () => {
   assert.equal(isWinScore(349), false)
   assert.equal(isWinScore(350), true)
   assert.equal(isWinScore(351), true)
-})
-
-test('开场公告第一行：与用户原话逐字一致', () => {
-  assert.equal(GUIDE_MODAL.line1, '如果你认为本项目是一款小游戏的话，那么你可以在游玩后离开')
-})
-
-test('开场公告第二行：与用户原话逐字一致（拼合后）', () => {
-  const full = GUIDE_MODAL.line2Before + GUIDE_MODAL.linkText + GUIDE_MODAL.line2After
-  assert.equal(full, '如果你并不知道本项目是什么的话，欢迎前往GitHub讨论区了解更多详情')
-  assert.equal(GUIDE_MODAL.title, '公告')
-  assert.equal(GUIDE_MODAL.button, '我已知晓')
-})
-
-test('开场公告：链接指向本仓库的 GitHub 讨论区', () => {
-  assert.equal(GUIDE_MODAL.discussionsUrl, 'https://github.com/dboycht/totoro-heaven/discussions')
-  assert.ok(GUIDE_MODAL.discussionsUrl.startsWith('https://'), '必须是 https')
 })
 
 test('成就总数：五枚（第二批新增「黑暗中的响指」）', () => {
