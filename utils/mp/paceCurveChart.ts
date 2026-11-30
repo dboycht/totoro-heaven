@@ -12,8 +12,14 @@
  *     （画 ±2σ 会把 10% 的抖动摊成"上下各 25% 配速差"，图被带子淹没；±1σ 更利于看形状）；
  *   · 横轴是**进度**（0 = 起跑，1 = 终点）。点按时间均分 ⇒ 进度同时就是时间进度。
  *
- * ⚠️ 这里画的是**计划形状**，不是某一局的真实抽样：开跑时还会按 seed 抽一条 OU 抖动，
- *    真实点距会在这条线两侧小幅偏离（阴影带就是那个范围）。
+ * ⚠️ 这里画的是**示意**：计划形状 + 一条按 σ/ρ 抽出来的痕迹（做过轻度平滑）。
+ *    开跑时生成器会用自己的 seed 再抽一条，图与实跑**不要求逐点一致**。
+ *
+ * ## 两轮用户反馈定下的口径（2026-11-30）
+ *   ① 先"太光滑" ⇒ 图上开始画抽样痕迹；
+ *   ② 再"全是毛刺" ⇒ 抽出痕迹后做居中滑动平均（`smooth`），并把 ρ 从"每秒"换算到"每个图上点"
+ *      （`ρ_eff = ρ^secondsPerPoint`，0.88^10 ≈ 0.28）。否则相当于把抖动当成慢 10 倍的漂移，
+ *      画出来是大波浪（比真实情况夸张）。
  */
 import { DEFAULT_PACE_CURVE, envelopeMean, normalizedSpeedEnvelope, type PaceCurveId } from './paceCurve'
 
@@ -73,10 +79,26 @@ export function buildPaceCurveSeries(input: {
   curve?: PaceCurveId
   depth?: number
   jitter?: number
-  /** 抖动的步间自相关（与生成器的 `speedRho` 同义；默认 0.88） */
+  /** 抖动自相关（与生成器的 `speedRho` 同义；默认 0.88，**定义在 1 秒步长上**） */
   rho?: number
+  /**
+   * 图上两个采样点之间约等于多少**秒**（默认 10）。
+   *
+   * 为什么需要：生成器的 ρ 是"**每秒**的自相关"，而图上只有 100 来个点 ⇒ 每点隔约 10 秒。
+   * 直接把 ρ 按"每个采样点"用，等于把抖动当成比真实慢 10 倍的慢漂 —— 图上会出现大幅度的假起伏
+   * （用户实测：先"全是毛刺"、平滑后又成"大波浪"）。正确做法：ρ_eff = ρ^秒数（0.88^10 ≈ 0.28）。
+   */
+  secondsPerPoint?: number
   /** 抽样种子（同 seed ⇒ 同一条痕迹；界面用「换一条」按钮换它） */
   seed?: number
+  /**
+   * 🆕 2026-11-30（用户口径「小抖动，不是全是毛刺」）：痕迹的**平滑窗口**（点数，默认 0 = 不滑）。
+   *
+   * 为什么需要：生成器的抖动是**每秒**的（σ=10%、ρ=0.88 ⇒ 相关时间约 8 秒），
+   * 直接按"整段 100 多个采样点"画出来就是一条锯齿 —— 那是真实逐点噪声，但**看不出趋势**。
+   * 图上要的是"略带起伏"：把逐段毛刺平滑掉、只留慢漂，幅度的真实范围交给阴影带表示。
+   */
+  smooth?: number
   samples?: number
 }): PaceCurveSeries {
   const rawBase = Number(input.baseSecPerKm)
@@ -86,8 +108,13 @@ export function buildPaceCurveSeries(input: {
   const sigma = Number.isFinite(Number(input.jitter)) ? Math.min(0.3, Math.max(0, Number(input.jitter))) : 0
   const rhoRaw = Number(input.rho)
   const rho = Number.isFinite(rhoRaw) ? Math.min(0.98, Math.max(0.5, rhoRaw)) : 0.88
+  const secondsPerPointRaw = Number(input.secondsPerPoint)
+  const secondsPerPoint = Number.isFinite(secondsPerPointRaw) ? Math.min(120, Math.max(1, secondsPerPointRaw)) : 10
+  /** 换算到"每个图上采样点"的自相关（见 `secondsPerPoint` 的说明） */
+  const rhoEff = Math.pow(rho, secondsPerPoint)
   const seed = Number.isFinite(Number(input.seed)) ? Math.round(Number(input.seed)) : 20261130
   const n = Math.max(9, Math.min(401, Math.round(Number(input.samples) || 81)))
+  const smooth = Math.max(0, Math.min(31, Math.round(Number(input.smooth) || 0)))
   const mean = envelopeMean(curve, depth)
 
   const points: PaceCurvePoint[] = []
@@ -114,14 +141,30 @@ export function buildPaceCurveSeries(input: {
   {
     const rng = createSeededRng(seed)
     let dev = 0
-    const innov = sigma * Math.sqrt(Math.max(0, 1 - rho * rho))
+    const innov = sigma * Math.sqrt(Math.max(0, 1 - rhoEff * rhoEff))
+    const rawPaces: number[] = []
     for (let i = 0; i < n; i++) {
       const t = i / (n - 1)
       const speed = Math.max(0.5, normalizedSpeedEnvelope(t, curve, depth, mean))
-      dev = rho * dev + innov * gaussian(rng)
+      dev = rhoEff * dev + innov * gaussian(rng)
       const factor = Math.max(0.72, Math.min(1.32, speed * (1 + dev)))
-      trace.push({ t, paceSecPerKm: base / factor })
+      rawPaces.push(base / factor)
     }
+    /** 居中滑动平均（边缘按可用点数取），窗口 = `smooth`；0 ⇒ 原样 */
+    const smoothed = rawPaces.map((_, i) => {
+      if (!(smooth > 1)) return rawPaces[i]!
+      const half = Math.floor(smooth / 2)
+      let sum = 0
+      let count = 0
+      for (let k = -half; k <= half; k++) {
+        const j = i + k
+        if (j < 0 || j >= n) continue
+        sum += rawPaces[j]!
+        count++
+      }
+      return sum / Math.max(1, count)
+    })
+    for (let i = 0; i < n; i++) trace.push({ t: i / (n - 1), paceSecPerKm: smoothed[i]! })
   }
 
   const paces = points.map((p) => p.paceSecPerKm)

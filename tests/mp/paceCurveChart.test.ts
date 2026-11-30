@@ -71,6 +71,32 @@ test('抽样痕迹：同 seed 一致、换 seed 就不同、围绕计划线波�
   assert.ok(jitterOf(smooth.trace.map((p) => p.paceSecPerKm)) < jitterOf(rough.trace.map((p) => p.paceSecPerKm)), 'ρ 越大，痕迹应越平滑')
 })
 
+/**
+ * 🆕 2026-11-30（用户第二轮口径「小抖动，不是全是毛刺」）：
+ * 图上那条线要**略带起伏**，不是原始逐点噪声。平滑窗口把毛刺压掉、保留慢漂。
+ */
+test('痕迹平滑：窗口越大越平；均值不漂；同 seed 仍可复现', () => {
+  const mk = (smooth: number) =>
+    buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'natural', depth: 0.1, jitter: 0.1, rho: 0.88, seed: 20261130, samples: 121, smooth })
+  const rough = mk(0)
+  const mild = mk(11)
+  const softer = mk(21)
+  const roughness = (s: ReturnType<typeof mk>) =>
+    s.trace.reduce((acc, p, i) => (i ? acc + Math.abs(p.paceSecPerKm - s.trace[i - 1]!.paceSecPerKm) : acc), 0) / (s.trace.length - 1)
+  assert.ok(roughness(mild) < roughness(rough), `窗口 11 应比不滑更平（${roughness(mild).toFixed(3)} vs ${roughness(rough).toFixed(3)}）`)
+  assert.ok(roughness(softer) < roughness(mild), `窗口 21 应比 11 更平（${roughness(softer).toFixed(3)} vs ${roughness(mild).toFixed(3)}）`)
+
+  // 平滑之后仍要"有起伏"（不许滑成一条直线）
+  assert.ok(roughness(mild) > 0.05, `平滑后仍应有起伏，实测 ${roughness(mild).toFixed(3)}`)
+
+  // 均值不漂（平滑是线性滤波，均值应基本不变）
+  const mean = (s: ReturnType<typeof mk>) => s.trace.reduce((a, p) => a + p.paceSecPerKm, 0) / s.trace.length
+  assert.ok(Math.abs(mean(mild) - mean(rough)) < 1, `平滑前后均值应一致（${mean(rough).toFixed(2)} vs ${mean(mild).toFixed(2)}）`)
+
+  // 同 seed + 同窗口 ⇒ 逐点一致（「换一条」之外必须可复现）
+  assert.deepEqual(mk(11).trace, mild.trace)
+})
+
 test('形状方向：慢启动起跑最慢、负分割单调变快、正分割单调变慢、中段加速中点最快', () => {
   const warm = buildPaceCurveSeries({ baseSecPerKm: 360, curve: 'warmup', depth: 0.12 })
   assert.ok(warm.startSecPerKm > warm.endSecPerKm, `慢启动：起跑 ${warm.startSecPerKm.toFixed(1)} 应慢于终点 ${warm.endSecPerKm.toFixed(1)}`)
