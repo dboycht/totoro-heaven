@@ -24,6 +24,7 @@ import { computed, ref, watch } from 'vue'
 import {
   DEFAULT_DEVICE_PROFILE_ID,
   DEVICE_PROFILES,
+  isKnownDeviceProfileId,
   resolveDeviceProfile,
   setActiveDeviceProfileId,
   type DeviceProfile,
@@ -34,6 +35,15 @@ export const DEVICE_PROFILE_STORAGE_KEY = 'mp_device_profile'
 
 /** 模块级单例：多个组件各自调 `useDeviceProfile()` 拿到的是同一个选择 */
 const activeId = ref<string>(DEFAULT_DEVICE_PROFILE_ID)
+
+/**
+ * 🆕 2026-11-30（用户口径）：**用户是否真的选过**（不是"有没有默认值"）。
+ *
+ * 用途：没选过时，工作台要弹一次提示让他去选（`DeviceProfilePrompt.vue`）。
+ * 判据：`localStorage` 里存着一个**画像表里存在的 id** ⇒ 选过；空 / 坏值 / 已下线的 id ⇒ 没选过。
+ * ⚠️ 与 `resolveDeviceProfile()` 的兜底**不冲突**：没选过也能跑（用默认画像），只是会提示。
+ */
+const chosen = ref(false)
 
 /** 是否已装过 `watch`（幂等；多个组件调用只装一次） */
 let watched = false
@@ -57,7 +67,9 @@ export function useDeviceProfile() {
   if (!watched && import.meta.client) {
     watched = true
     // 首次调用即用存储值初始化（plugin 已灌过一次，这里再兜一次：单测/HMR 下 plugin 不一定跑过）
-    activeId.value = resolveDeviceProfile(readStoredDeviceProfileId()).id
+    const stored = readStoredDeviceProfileId()
+    chosen.value = isKnownDeviceProfileId(stored)
+    activeId.value = resolveDeviceProfile(stored).id
     setActiveDeviceProfileId(activeId.value)
     watch(activeId, (id) => {
       setActiveDeviceProfileId(id)
@@ -72,10 +84,24 @@ export function useDeviceProfile() {
   /** 当前画像（id 非法/未设 ⇒ 默认画像） */
   const active = computed<DeviceProfile>(() => resolveDeviceProfile(activeId.value))
 
-  /** 切换画像（id 未知 ⇒ 回落默认，绝不写坏值） */
+  /** 切换画像（id 未知 ⇒ 回落默认，绝不写坏值）；**只要动过就算"选过"**（写盘由 watch 负责） */
   const setActive = (id: string): void => {
     activeId.value = resolveDeviceProfile(id).id
+    chosen.value = true
   }
 
-  return { profiles: DEVICE_PROFILES, activeId, active, setActive }
+  /** 下拉项（`平台 · 展示名`）—— 卡片与"首次提示"共用，避免两处各拼一份 */
+  const selectItems = computed(() =>
+    DEVICE_PROFILES.map((p) => ({
+      title:
+        p.platform === 'android'
+          ? `Android · ${p.label}`
+          : p.platform === 'ios'
+            ? `iOS · ${p.label}`
+            : `Windows · ${p.label}`,
+      value: p.id,
+    })),
+  )
+
+  return { profiles: DEVICE_PROFILES, activeId, active, setActive, chosen, hasChosen: chosen, selectItems }
 }

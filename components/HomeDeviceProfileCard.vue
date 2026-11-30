@@ -90,24 +90,11 @@ import {
 } from '~/utils/mp/deviceProfile'
 import { useDeviceProfile } from '~/composables/useDeviceProfile'
 
-const { profiles, activeId, active, setActive } = useDeviceProfile()
+const { activeId, active, setActive, selectItems } = useDeviceProfile()
 
 /** 平台中文名（chip 用） */
 const platformLabel = computed(() =>
   active.value.platform === 'android' ? 'Android' : active.value.platform === 'ios' ? 'iOS' : 'Windows PC',
-)
-
-/** 下拉项：`平台 · 展示名`（同平台内按表顺序） */
-const selectItems = computed(() =>
-  profiles.map((p) => ({
-    title:
-      p.platform === 'android'
-        ? `Android · ${p.label}`
-        : p.platform === 'ios'
-          ? `iOS · ${p.label}`
-          : `Windows · ${p.label}`,
-    value: p.id,
-  })),
 )
 
 const phoneInfoBegin = computed(() => phoneInfoBeginOf(active.value))

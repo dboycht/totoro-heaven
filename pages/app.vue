@@ -156,6 +156,9 @@
       </v-card>
     </v-dialog>
 
+    <!-- 🆕 2026-11-30（用户口径）：没设置过设备画像时，工作台弹一次提示（选一次就不再弹） -->
+    <DeviceProfilePrompt />
+
     <!-- 首次启动教程（用户要求：第一次启动弹教程） -->
     <v-dialog v-model="guideOpen" max-width="640" persistent>
       <v-card>

@@ -16,6 +16,7 @@ import {
   MP_DEVICE_HEADER,
   getActiveDeviceProfile,
   getActiveDeviceProfileId,
+  isKnownDeviceProfileId,
   phoneInfoBeginOf,
   phoneInfoMornSignOf,
   phoneInfoScoreOf,
@@ -89,6 +90,18 @@ test('客户端当前画像：可设置、非法值回落默认（幂等）', ()
     assert.equal(getActiveDeviceProfileId(), DEFAULT_DEVICE_PROFILE_ID)
   } finally {
     setActiveDeviceProfileId(before)
+  }
+})
+
+/**
+ * 🆕 2026-11-30（用户口径）：没设置过设备画像时，工作台要弹一次提示。
+ * 判据 = "存储里有没有一个**画像表里存在**的 id"（不是"有没有默认值"）。
+ */
+test('isKnownDeviceProfileId：只有表里真实存在的 id 才算"选过"（空/坏值/下线 id 一律 false）', () => {
+  assert.equal(isKnownDeviceProfileId('android-xiaomi-14'), true)
+  assert.equal(isKnownDeviceProfileId(' ios-iphone-13 '), true, '两端空白应忽略')
+  for (const bad of ['', '   ', 'no-such-profile', null, undefined, 0, 'FLAT']) {
+    assert.equal(isKnownDeviceProfileId(bad as unknown), false, `${JSON.stringify(bad)} 不应算"选过"`)
   }
 })
 

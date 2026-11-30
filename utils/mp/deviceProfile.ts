@@ -370,3 +370,16 @@ export function setActiveDeviceProfileId(id?: string | null): void {
 export function getActiveDeviceProfile(): DeviceProfile {
   return resolveDeviceProfile(activeProfileId)
 }
+
+/**
+ * 这个 id 是不是**画像表里真实存在**的一条（用于判断"用户是否真的选过"）。
+ *
+ * 判据：空串 / `null` / 表里没有的 id 一律 `false` —— 画像被下线后旧存储值视为"没选过"，
+ * 下次进工作台会重新提示（而不是默默用默认值）。未知 id 在 `resolveDeviceProfile` 里仍然回落默认，
+ * 两件事互不冲突：**能跑**与**提示用户选**是两条口径。
+ */
+export function isKnownDeviceProfileId(raw: unknown): boolean {
+  const id = String(raw ?? '').trim()
+  if (!id) return false
+  return DEVICE_PROFILES.some((p) => p.id === id)
+}
