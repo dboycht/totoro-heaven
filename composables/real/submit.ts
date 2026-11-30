@@ -65,6 +65,11 @@ export function useMpRealSubmit() {
   const { mutateRecords } = useMpDemo()
   // 🆕 2026-09-23（pre3）：门禁的 `localGeometryReady` 与跑步页/引擎读同一份本机路线库状态
   const lib = useTrackLibrary()
+  /**
+   * 🆕 2026-11-30（issue #21）：本次提交使用的设备画像 id。
+   * 真实路径与演示预览**必须同源**（`E33` 那一类"预览与实发不一致"）。
+   */
+  const { activeId: deviceProfileId } = useDeviceProfile()
 
   // ---------- 真实提交 ----------
 
@@ -386,6 +391,11 @@ export function useMpRealSubmit() {
        */
       startMs: startedAt,
       endMs: submittedAt,
+      /**
+       * 🆕 2026-11-30（issue #21）：设备画像 id 随报文上下文走 ——
+       * 服务端作业是**独立运行时**，读不到浏览器的选择，必须显式带过去。
+       */
+      deviceProfileId: deviceProfileId.value,
     }
     phase.value = 'waiting'
     remainingSeconds.value = planned
@@ -407,6 +417,7 @@ export function useMpRealSubmit() {
         fitDegree: context.fitDegree,
         points: context.points,
         runType,
+        deviceProfileId: context.deviceProfileId,
       },
       verdictRequest: await buildVerdictRequest(tokenNow),
       meta: {

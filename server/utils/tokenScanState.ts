@@ -36,6 +36,12 @@ export interface TokenScanState {
   candidates?: number
   /** 该 nonce 是否已被 import 使用过（一次性） */
   used: boolean
+  /**
+   * 🆕 2026-11-30（issue #21）：本次扫描使用的设备画像 id。
+   * 扫描器由 PowerShell 宿主启动、**不经过浏览器**，所以画像 id 在"开始扫描"时随请求体带进来、
+   * 存进本状态，验活请求（`token-import`）据此发上游 UA —— 否则那条请求会带 Node 默认 UA。
+   */
+  deviceProfileId?: string
 }
 
 /** 状态存活时间（超过即视为过期，避免旧 token 一直留在内存里） */
@@ -57,13 +63,14 @@ export function nonceMatches(expected: string, given: unknown): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-export function beginScan(): TokenScanState {
+export function beginScan(deviceProfileId?: string): TokenScanState {
   state = {
     nonce: newNonce(),
     createdAt: Date.now(),
     phase: 'scanning',
     message: '正在扫描微信小程序进程内存…（约 1~3 秒）',
     used: false,
+    deviceProfileId,
   }
   return state
 }

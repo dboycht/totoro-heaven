@@ -10,16 +10,20 @@
  *      见 `buildRunBeginRequest` 的说明）
  *
  * ⚠️ 这些函数只负责"拼报文"；实际请求、等待与判定在 `composables/useMpReal.ts`。
+ *
+ * 🆕 2026-11-30（issue #21）：`version` / `phoneInfo` **不再各自写死**，而是从
+ *   `src/mp/deviceProfile.ts` 的**同一份设备画像**派生（三段式 / 纯品牌串 / 签到口径三处拼接不同）。
+ *   原先写死 `4.1.12.55` / `microsoft&microsoft&Windows 11 x64`（PC 微信 9-14 真包），
+ *   与"清晨户外用手机跑步"矛盾，且 UA（透传浏览器）与报文声称的设备互相打架。
  */
 import type { MpRunLine, MpScoreDetailRequest, MpScoreRequest, MpSunrunTask } from '../../src/mp/types'
+import {
+  getActiveDeviceProfileId,
+  phoneInfoBeginOf,
+  phoneInfoScoreOf,
+  resolveDeviceProfile,
+} from './deviceProfile'
 import { buildRunStats, buildTimeFields, withPointTimes } from './runData'
-
-/** 微信基础库版本（实测真包同款） */
-export const MP_CLIENT_VERSION = '4.1.12.55'
-/** getRunBegin 的 phoneInfo：照源码 brand&model&system 三段式（实测真包同款） */
-export const MP_PHONE_INFO_BEGIN = 'microsoft&microsoft&Windows 11 x64'
-/** sunRunExercises 的 phoneInfo：照实测真包（源码 `||` 优先级 bug → 纯品牌串） */
-export const MP_PHONE_INFO_SCORE = 'microsoft'
 
 export interface RealSubmitContext {
   /** 学生档案（snCode / schoolCode） */
@@ -59,6 +63,12 @@ export interface RealSubmitContext {
   startMs: number
   /** 跑步结束时刻（真实时钟） */
   endMs: number
+  /**
+   * 🆕 2026-11-30（issue #21）：本次提交使用的设备画像 id
+   * （`src/mp/deviceProfile.ts` 的 `DEVICE_PROFILES[].id`）。
+   * 缺省 = 客户端当前画像（`getActiveDeviceProfileId()`）；服务端作业一律**显式传**自己的那份。
+   */
+  deviceProfileId?: string
 }
 
 /**
@@ -84,12 +94,16 @@ export function buildRunBeginRequest(context: {
   paperId?: string
   /** 0 = 阳光跑 / 1 = 自由跑（源码：`2 == runType ? 1 : 0`，即 0/1 原样透传） */
   runType: 0 | 1
+  /** 设备画像 id（缺省 = 客户端当前画像；服务端作业显式传） */
+  deviceProfileId?: string
 }): { runType: number; version: string; phoneInfo: string; paperId: string; lineId: string; faceBase64: string } {
   const freeRun = context.runType === 1
+  // 🆕 issue #21：`version` / `phoneInfo` 从**同一份画像**派生（UA 里的 MicroMessenger 版本必须与之对齐）
+  const profile = resolveDeviceProfile(context.deviceProfileId ?? getActiveDeviceProfileId())
   return {
     runType: context.runType,
-    version: MP_CLIENT_VERSION,
-    phoneInfo: MP_PHONE_INFO_BEGIN,
+    version: profile.wechatVersion,
+    phoneInfo: phoneInfoBeginOf(profile),
     // 有线路 ⇒ 取线路的 taskId（逐字同旧行为）；没有线路 ⇒ 任务号兜底（无则空串）
     paperId: freeRun ? '' : (context.line ? String(context.line.taskId ?? '') : String(context.paperId ?? '')),
     lineId: freeRun ? '' : (context.line?.pointId ?? ''),
@@ -121,6 +135,8 @@ export function buildScoreRequest(context: RealSubmitContext, options: ScorePayl
   })
   const time = buildTimeFields(context.startMs, context.endMs)
   const freeRun = runType === 1
+  // 🆕 issue #21：`version` / `phoneInfo` 与 `getRunBegin` **同一份画像**（`phoneInfo` 取纯品牌串，见上）
+  const profile = resolveDeviceProfile(context.deviceProfileId ?? getActiveDeviceProfileId())
   return {
     scantronId: context.scantronId,
     stuNumber: context.snCode,
@@ -132,8 +148,8 @@ export function buildScoreRequest(context: RealSubmitContext, options: ScorePayl
     avgSpeed: stats.avgSpeed,
     steps: '', // 实测真包恒为空串（源码全工程无赋值）
     token: context.token, // 请求体里再传一份（实测确认）
-    version: MP_CLIENT_VERSION,
-    phoneInfo: MP_PHONE_INFO_SCORE,
+    version: profile.wechatVersion,
+    phoneInfo: phoneInfoScoreOf(profile),
     evaluateDate: time.evaluateDate,
     endTime: time.endTime,
     startTime: time.startTime,

@@ -153,6 +153,52 @@ function gaussian(rand: () => number): number {
   return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2)
 }
 
+/**
+ * 🆕 2026-11-30（issue #21 第 4 项）：**尾数微抖动**半径（米）。
+ *
+ * 为什么加：落点由 `innerFraction + rand()` 决定距离、再由 5 m 级 GPS 噪声扰动，
+ * 但最终坐标仍可能落在"很整"的尾数上（例如恰好 `…6000000`）—— 真机定位读数不会这么整齐。
+ * 0.5 m 远小于定位噪声与围栏，**只改尾数、不改语义**。
+ *
+ * ⚠️ 叠加后**必须**重新夹紧到围栏内（下面两处都做了），否则可能把点推出 300 m 圈。
+ */
+export const TAIL_JITTER_RADIUS_M = 0.5
+
+/**
+ * 输出坐标保留几位小数：**跟随输入精度，下限 7 位、上限 15 位**。
+ *
+ * 判据：服务端下发的坐标可能有 6 位（≈11 cm）也可能更高精度；固定 `toFixed(7)` 会把
+ * 高精度输入的尾数**截断**（与"人真扫到"的读数形状不同），而 15 位已到 double 有效位极限，
+ * 再多是纯噪声。
+ */
+export function coordDecimalsFor(...values: (string | number)[]): number {
+  let decimals = 7
+  for (const value of values) {
+    const text = String(value ?? '').trim()
+    if (!text || /[eE]/.test(text)) continue
+    const dot = text.indexOf('.')
+    if (dot < 0) continue
+    decimals = Math.max(decimals, Math.min(15, text.length - dot - 1))
+  }
+  return decimals
+}
+
+/**
+ * 叠一层**圆盘内均匀分布**的尾数微抖动（`d = R·√U` 才是均匀；见 `sampleZoneCoord` 的说明），
+ * 返回米制偏移量（北 / 东）。半径 ≤ 0 或非有限值时原样返回 0（便于关掉）。
+ */
+export function tailJitterOffset(
+  radiusM: number = TAIL_JITTER_RADIUS_M,
+  rand: () => number = Math.random,
+): { north: number; east: number } {
+  const r = Number(radiusM)
+  if (!Number.isFinite(r) || r <= 0) return { north: 0, east: 0 }
+  const d = r * Math.sqrt(rand())
+  const theta = 2 * Math.PI * rand()
+  return { north: d * Math.cos(theta), east: d * Math.sin(theta) }
+}
+
+
 export interface ZoneSample {
   latitude: string
   longitude: string
@@ -211,6 +257,11 @@ export function sampleZoneCoord(
   let dNorth = dist * Math.cos(rad) + noiseNorth
   let dEast = dist * Math.sin(rad) + noiseEast
 
+  // ③b 🆕 2026-11-30（issue #21 第 4 项）：**尾数微抖动**（0.5 m）—— 去掉"坐标尾数过于整齐"的痕迹
+  const tail = tailJitterOffset(TAIL_JITTER_RADIUS_M, rand)
+  dNorth += tail.north
+  dEast += tail.east
+
   // ④ **最终夹紧**：绝不越出服务端围栏（宁可牺牲一点随机性，也不能跨出 300 m 圈）
   const finalDist = Math.hypot(dNorth, dEast)
   if (finalDist > usableR) {
@@ -222,16 +273,17 @@ export function sampleZoneCoord(
   const mPerDegLng = M_PER_DEG_LAT * Math.cos((lat * Math.PI) / 180)
   const outLat = lat + dNorth / M_PER_DEG_LAT
   const outLng = lng + (Math.abs(mPerDegLng) > 1e-6 ? dEast / mPerDegLng : 0)
+  // ⑤ 精度跟随输入（下限 7 位、上限 15 位；见 `coordDecimalsFor`）
+  const decimals = coordDecimalsFor(centerLat, centerLng)
   return {
-    latitude: outLat.toFixed(7),
-    longitude: outLng.toFixed(7),
+    latitude: outLat.toFixed(decimals),
+    longitude: outLng.toFixed(decimals),
     distanceM: Math.hypot(dNorth, dEast),
     bearingDeg: ((bearing % 360) + 360) % 360,
   }
 }
 
-/** 用当前配置跑 n 次采样，给出**落点分布摘要**（编辑器用来显示"跑出来的点都落在哪"） */
-export function sampleDistribution(
+/** 用当前配置跑 n 次采样，给出**落点分布摘要**（编辑器用来显示"跑出来的点都落在哪"） */export function sampleDistribution(
   centerLat: string | number,
   centerLng: string | number,
   serverRadiusM: number | null | undefined,

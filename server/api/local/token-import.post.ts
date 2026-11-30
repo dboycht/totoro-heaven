@@ -8,6 +8,7 @@
  * 🔒 token 不打印、不落盘；对外只返回"验活了几条"，token 本体由前端通过 status 端点取走。
  */
 import { MP_ENDPOINTS, MP_HOST } from '../../../src/mp/types'
+import { resolveDeviceProfile } from '../../../utils/mp/deviceProfile'
 import { judgeMpResponse, unwrapMpResponse } from '../../../src/mp/envelope'
 import { maskToken, sanitizeCandidates } from '../../../utils/mp/tokenScan'
 import type { TokenScanProfile } from '../../utils/tokenScanState'
@@ -15,11 +16,16 @@ import { assertLocalRequest, fingerprintOf, getScan, nonceMatches, patchScan } f
 import { logInfo, logWarn } from '../../utils/logger'
 
 /** 用候选 token 调 GetStudentInfoByToken 验活；有效返回档案摘要，否则 null */
-async function validateToken(token: string): Promise<TokenScanProfile | null> {
+async function validateToken(token: string, ua: string): Promise<TokenScanProfile | null> {
   try {
     const res = await fetch(`${MP_HOST}${MP_ENDPOINTS.studentInfoByToken.path}`, {
       method: 'GET',
-      headers: { 'Content-Type': 'application/json;charset=UTF-8', Authorization: `Bearer ${token}` },
+      headers: {
+        'Content-Type': 'application/json;charset=UTF-8',
+        // 🆕 issue #21：与其它上游请求同一份设备画像（原先这里是 Node 默认 UA，三种请求三种身份）
+        'User-Agent': ua,
+        Authorization: `Bearer ${token}`,
+      },
       signal: AbortSignal.timeout(15000),
     })
     const json = (await res.json().catch(() => null)) as Record<string, unknown> | null
@@ -89,8 +95,10 @@ export default defineEventHandler(async (event) => {
   }
 
   logInfo('token', `扫描到 ${candidates.length} 个候选，开始逐个验活`, { candidates: candidates.length })
+  // 🆕 issue #21：验活请求的上游 UA 取"开始扫描时选定的设备画像"（缺省 = 默认画像）
+  const ua = resolveDeviceProfile(st.deviceProfileId).ua
   for (const token of candidates) {
-    const profile = await validateToken(token)
+    const profile = await validateToken(token, ua)
     if (profile) {
       patchScan({
         phase: 'ready',

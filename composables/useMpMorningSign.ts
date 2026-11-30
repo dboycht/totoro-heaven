@@ -27,6 +27,7 @@ import {
   type MornSignArchResult,
 } from '~/utils/mp/mornSignArch'
 import type { MornSignSubmitOutcome } from '~/utils/mp/mornSignSubmit'
+import { useDeviceProfile } from './useDeviceProfile'
 import { logInfo, logWarn } from './useEventLog'
 import { useRealState } from './real/state'
 import { useMpSession } from './useMpSession'
@@ -265,7 +266,13 @@ export function useMpMorningSign() {
         signDate?: string
       }>('/api/local/mornsign-submit', {
         method: 'POST',
-        body: { snCode: sn, token: t, pointId, phoneInfo: navigator?.userAgent, zone },
+        /**
+         * 🆕 2026-11-30（issue #21 第 2 项）：**不再传浏览器 UA**。
+         * 上游的 `phoneInfo` 口径是 `brand/model/system VX:版本`（`morningSign` 页 `onLoad` 的
+         * `systemInfoStr`），而原先传的是 `Mozilla/5.0 (Macintosh…) Chrome/…` —— 格式完全不对，
+         * 等于自报"这是台电脑浏览器"。现在只传画像 id，`phoneInfo` 与 UA 都由服务端同源派生。
+         */
+        body: { snCode: sn, token: t, pointId, deviceProfileId: useDeviceProfile().activeId.value, zone },
       })
       logInfo('real', '早操签到提交结果', {
         accepted: res.accepted,

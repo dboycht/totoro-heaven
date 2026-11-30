@@ -27,6 +27,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MP_ENDPOINTS } from '../../src/mp/endpoints'
+import { MP_DEVICE_HEADER } from '../../utils/mp/deviceProfile'
 import { judgeMpResponse, looksLikeTokenExpired, unwrapMpResponse } from '../../src/mp/envelope'
 import { classifyWriteOutcome, outcomeIsSuccess, writeOutcomeMessage, type WriteOutcome } from '../../utils/mp/writeOutcome'
 import { SUBMIT_PROGRESS, submitProgressLine, type SubmitProgressLine } from '../../utils/mp/submitProgress'
@@ -90,6 +91,12 @@ export interface RunSubmitJobInput {
     fitDegree: number
     points: { latitude: number; longitude: number }[]
     runType: 0 | 1
+    /**
+     * 🆕 2026-11-30（issue #21）：本次提交使用的设备画像 id
+     * （`version` / `phoneInfo` / 上游 UA 都从它派生；缺省 = 默认画像）。
+     * ⚠️ 服务端是**独立运行时**，绝不能读客户端的模块级画像 —— 必须随作业输入带进来。
+     */
+    deviceProfileId?: string
   }
   /** 读判定入参（`getSunrunArch`；前端按 profile/学期算好传进来） */
   verdictRequest: unknown
@@ -354,6 +361,8 @@ export function proxyIo(origin: string, input: RunSubmitJobInput): RunSubmitIo {
         Authorization: `Bearer ${input.token}`,
       }
       if (input.baseUrl) headers['x-mp-upstream'] = input.baseUrl
+      // 🆕 issue #21：作业发往上游的请求同样按所选画像带 UA（原先完全没带 ⇒ Node 默认 UA）
+      if (input.context.deviceProfileId) headers[MP_DEVICE_HEADER] = input.context.deviceProfileId
       try {
         const res = await fetch(`${origin}/api/mp${path}`, {
           method: 'POST',
@@ -716,6 +725,7 @@ async function runJob(id: string, opts: { waitSeconds: number; durationSeconds: 
     scantronId,
     startMs: jobStartedAt,
     endMs: submittedAt,
+    deviceProfileId: input.context.deviceProfileId,
   }
   const scoreRequest = buildScoreRequest(submitContext, { runType: input.context.runType })
   const detailRequest = buildScoreDetailRequest(submitContext)

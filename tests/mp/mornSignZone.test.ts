@@ -127,3 +127,47 @@ test('mornSignZone：固定方位（bearingJitter=0）会让方向稳定；有�
   const jittered = sampleDistribution(LAT, LNG, R, { approachBearingDeg: 90, bearingJitterDeg: 35, gpsSigmaM: 0 }, 50, mkRand(5))
   assert.ok(new Set(jittered.points.map((p) => Math.round(p.bearingDeg))).size > 5, 'jitter=35° ⇒ 方位应明显分散')
 })
+
+/**
+ * 🆕 2026-11-30（issue #21 第 4 项）：**坐标精度跟随输入 + 圆范围尾数抖动**。
+ *
+ * 判据：
+ *  ① 输出小数位数 = `max(7, 输入位数)`（≤15）—— 高精度输入不被 `toFixed(7)` 截断；
+ *  ② 叠加 0.5 m 尾数抖动后**仍不越出围栏**（`distanceM ≤ 可用半径`，容差覆盖坐标舍入）；
+ *  ③ 尾数不再"很整"（同一配置连续采样的末位分布分散，而不是固定 `…0000000`）。
+ */
+test('mornSignZone：输出精度跟随输入（7~15 位，不截断高精度坐标）', () => {
+  const decimalsOf = (s: string) => (s.includes('.') ? s.split('.')[1]!.length : 0)
+  const six = sampleZoneCoord('31.372635', '119.480830', 300, DEFAULT_MORN_SIGN_ZONE, mkRand(1))
+  assert.equal(decimalsOf(six.latitude), 7, '6 位输入 ⇒ 输出 7 位（下限）')
+  assert.equal(decimalsOf(six.longitude), 7)
+
+  const ten = sampleZoneCoord('31.3726354551', '119.4808308327', 300, DEFAULT_MORN_SIGN_ZONE, mkRand(1))
+  assert.equal(decimalsOf(ten.latitude), 10, '10 位输入 ⇒ 输出 10 位（不截断）')
+  assert.equal(decimalsOf(ten.longitude), 10)
+
+  // 上限 15 位（double 有效位极限；再多是纯噪声）
+  const twenty = sampleZoneCoord('31.372635455164314000', '119.480830832719790000', 300, DEFAULT_MORN_SIGN_ZONE, mkRand(1))
+  assert.equal(decimalsOf(twenty.latitude), 15)
+})
+
+test('mornSignZone：尾数微抖动叠加后仍不越界（0.5 m 只改尾数、不改语义）', () => {
+  const R = 300
+  const zone = { ...DEFAULT_MORN_SIGN_ZONE, innerFraction: 0.95, outerFraction: 1, gpsSigmaM: 0 }
+  let maxSeen = 0
+  for (let i = 0; i < 300; i++) {
+    const s = sampleZoneCoord(LAT, LNG, R, zone, mkRand(i + 1))
+    maxSeen = Math.max(maxSeen, offsetMeters(LAT, LNG, s.latitude, s.longitude))
+  }
+  // 容差 +0.6 m：坐标 `toFixed(7)` 舍入（~1 cm）+ 尾数抖动（0.5 m）叠加后仍必须在圈内
+  assert.ok(maxSeen <= R + 0.6, `尾数抖动把点推出了围栏：${maxSeen.toFixed(2)} m > ${R} m`)
+})
+
+test('mornSignZone：同一配置连续采样的尾数不整齐（去程序生成痕迹）', () => {
+  const tails = new Set<string>()
+  for (let i = 0; i < 50; i++) {
+    const s = sampleZoneCoord(LAT, LNG, 300, DEFAULT_MORN_SIGN_ZONE, mkRand(i + 7))
+    tails.add(s.latitude.slice(-4))
+  }
+  assert.ok(tails.size > 40, `50 次采样的末四位只有 ${tails.size} 种（尾数过于整齐）`)
+})

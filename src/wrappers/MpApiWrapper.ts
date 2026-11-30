@@ -25,6 +25,7 @@ import {
   type MpScoreDetailRequest,
   type MpScoreRequest,
 } from '../mp/types'
+import { MP_DEVICE_HEADER, getActiveDeviceProfileId } from '../../utils/mp/deviceProfile'
 import { buildBearerValue, judgeMpResponse, unwrapMpResponse, type MpVerdict } from '../mp/envelope'
 
 /**
@@ -73,6 +74,11 @@ export interface MpRequestOptions {
    * 由代理通过 `x-mp-upstream` 头转发到对应学校域名。
    */
   baseUrl?: string
+  /**
+   * 🆕 2026-11-30（issue #21）：本次请求使用的设备画像 id。
+   * 缺省 = 客户端当前画像（`getActiveDeviceProfileId()`）；服务端作业/脚本应显式给。
+   */
+  deviceProfileId?: string
   signal?: AbortSignal
   /** 本次请求的超时（毫秒）。缺省按方法取：GET = 读口径、POST = 写口径（见 `timeoutForMethod`） */
   timeout?: number
@@ -100,11 +106,27 @@ const transportFailure = (message: string, timedOut = false): MpCall<never> => (
   ...(timedOut ? { timedOut: true } : {}),
 })
 
-/** 请求选项：把 baseUrl 变成代理可识别的上游头 */
-const buildHeaders = (options: MpRequestOptions): Record<string, string> => {
+/**
+ * 请求头构造（**导出仅为可测**：`tests/mp/wrapper.test.ts` 直接断言三件事）。
+ *
+ * 三件事都是"错了就没有任何报错、只有上线后才发现"的类型：
+ *   ① 鉴权头始终在（无 token 时 `Bearer null`）；
+ *   ② 多租户基址走 `x-mp-upstream`；
+ *   ③ 🆕 issue #21：**每个上游请求都带当前设备画像 id**（`x-mp-device`），
+ *      代理据此决定发往上游的 `User-Agent` —— 少一个头就会退回默认画像，
+ *      界面显示的"我是 iPhone"与实际发出去的 UA 不一致。
+ */
+export const buildUpstreamHeaders = (options: MpRequestOptions): Record<string, string> => {
   const headers: Record<string, string> = {
     // ⚠️ 必须始终带（无 token 时 `Bearer null`）——鉴权过滤器只检查头是否存在
     Authorization: buildBearerValue(options.token),
+    /**
+     * 🆕 2026-11-30（issue #21 第 1 项）：**每个上游请求都带当前设备画像 id**，
+     * 由代理据此决定发往上游的 `User-Agent`（`server/api/mp/[...slug].ts`）。
+     * 为什么不在这里直接拼 UA：UA 是"服务端发出去的"，客户端只声明"我是哪台设备"，
+     * 两边口径就只剩一份（画像表）可对账。
+     */
+    [MP_DEVICE_HEADER]: options.deviceProfileId ?? getActiveDeviceProfileId(),
   }
   if (options.baseUrl) headers[MP_UPSTREAM_HEADER] = options.baseUrl
   return headers
@@ -118,7 +140,7 @@ async function rawRequest(
 ): Promise<{ raw?: MpResponse; error?: string; timedOut?: boolean }> {
   const meta = MP_ENDPOINTS[key]
   const path = meta.path.replace(/^\//, '')
-  const headers = buildHeaders(options)
+  const headers = buildUpstreamHeaders(options)
   /** 读 15 s / 写 30 s（写操作上游实测能到 15.4 s，见 `MP_WRITE_TIMEOUT_MS` 的注释） */
   const timeout = options.timeout ?? timeoutForMethod(meta.method)
 

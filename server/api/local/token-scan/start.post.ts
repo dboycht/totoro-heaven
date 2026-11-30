@@ -9,8 +9,11 @@ import { launchTokenScanner } from '../../../utils/tokenScanRunner'
 import { tokenScanSupportedOn } from '../../../utils/tokenScanScript'
 import { logInfo } from '../../../utils/logger'
 
-export default defineEventHandler((event) => {
+export default defineEventHandler(async (event) => {
   assertLocalRequest(event)
+
+  /** 🆕 issue #21：本次扫描的设备画像（验活请求的上游 UA 由它派生；缺省 = 默认画像） */
+  const body = (await readBody(event).catch(() => ({}))) as { deviceProfileId?: string }
 
   /**
    * 🆕 2026-11-22（Mac 门控，fail-closed）：扫描器用 Win32 调试 API 读 **Windows 微信**进程内存
@@ -36,7 +39,7 @@ export default defineEventHandler((event) => {
   const port = /:(\d+)$/.exec(hostHeader)?.[1] || process.env.NITRO_PORT || process.env.PORT || '3000'
   const endpoint = `${localCallbackOrigin(hostHeader, port)}/api/local/token-import`
 
-  const st = beginScan()
+  const st = beginScan(String(body?.deviceProfileId ?? '').trim() || undefined)
   launchTokenScanner(endpoint, st.nonce)
   logInfo('token', '开始扫描微信小程序进程内存', { port, callback: endpoint.replace(/\/api\/local\/.*$/, '') })
 

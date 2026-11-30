@@ -111,11 +111,14 @@ test('mornSignSubmit：坐标抖动 —— 必须落在半径内、有抖动、�
   const lat = 31.372635455164314
   const lng = 119.48083083271979
   // 固定随机序列（0.25/0.5 ⇒ r = 5·√0.25 = 2.5 m，θ = π ⇒ 正南偏 2.5 m）
+  // 🆕 issue #21 第 4 项：再加一层 0.5 m 的**尾数微抖动**（同样吃 0.25/0.5 ⇒ 再偏 0.25 m）
   const seq = [0.25, 0.5, 0.25, 0.5]
   let i = 0
   const rand = () => seq[i++ % seq.length]!
   const out = jitterCoord(lat, lng, 5, rand)
-  assert.equal(out.offsetM.toFixed(3), '2.500')
+  // 判据从"精确等于 2.5"改成"落在 [2.5, 5] 区间"——尾数抖动会叠加，但**绝不越出半径**
+  assert.ok(out.offsetM >= 2.5 - 1e-9, `偏移应 ≥ 基础采样值 2.5 m，实际 ${out.offsetM.toFixed(4)} m`)
+  assert.ok(out.offsetM <= 5.01, `偏移应 ≤ 5 m（含尾数抖动与坐标舍入），实际 ${out.offsetM.toFixed(4)} m`)
   assert.notEqual(out.latitude, String(lat), '必须与原值不同（否则等于没抖动）')
   assert.ok(!/NaN/.test(out.latitude + out.longitude), '不得出现 NaN')
 

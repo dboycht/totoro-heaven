@@ -16,7 +16,14 @@
  * 本文件只做"拼字段 / 判窗口 / 判结果"三件纯事，**不发起任何请求**（发请求在 `utils/mp/mornSignSubmit.ts`）。
  */
 import type { MpMornSignPoint, MpMornSignTask } from '~/src/mp/types'
-import { sampleZoneCoord, type MornSignZone } from './mornSignZone'
+import { phoneInfoMornSignOf, resolveDeviceProfile } from './deviceProfile'
+import {
+  coordDecimalsFor,
+  sampleZoneCoord,
+  tailJitterOffset,
+  TAIL_JITTER_RADIUS_M,
+  type MornSignZone,
+} from './mornSignZone'
 
 /** 提交载荷（16 字段，逐字段对齐厂商真包口径） */
 export interface MornSignSubmitPayload {
@@ -172,15 +179,24 @@ export function jitterCoord(
   }
   const r = radiusM * Math.sqrt(rand())
   const theta = 2 * Math.PI * rand()
-  const dNorth = r * Math.cos(theta)
-  const dEast = r * Math.sin(theta)
+  // 🆕 2026-11-30（issue #21 第 4 项）：叠加尾数微抖动后**再夹紧**到半径内（不改变"必 ≤ R"这条判据）
+  const tail = tailJitterOffset(TAIL_JITTER_RADIUS_M, rand)
+  let dNorth = r * Math.cos(theta) + tail.north
+  let dEast = r * Math.sin(theta) + tail.east
+  const finalDist = Math.hypot(dNorth, dEast)
+  if (finalDist > radiusM) {
+    const k = radiusM / finalDist
+    dNorth *= k
+    dEast *= k
+  }
   const mPerDegLng = M_PER_DEG_LAT * Math.cos((latNum * Math.PI) / 180)
   const newLat = latNum + dNorth / M_PER_DEG_LAT
   const newLng = lngNum + (Math.abs(mPerDegLng) > 1e-6 ? dEast / mPerDegLng : 0)
+  const decimals = coordDecimalsFor(lat, lng)
   return {
-    latitude: newLat.toFixed(7),
-    longitude: newLng.toFixed(7),
-    offsetM: r,
+    latitude: newLat.toFixed(decimals),
+    longitude: newLng.toFixed(decimals),
+    offsetM: Math.hypot(dNorth, dEast),
   }
 }
 
@@ -195,14 +211,18 @@ export function jitterCoord(
  *    ① 传了 `zone` ⇒ 走 `utils/mp/mornSignZone.ts` 的 `sampleZoneCoord`
  *       （"走到圈里、停在偏内位置" + GPS 噪声，且**绝不越出 `serverRadiusM` 围栏**）；
  *    ② 没传 `zone` ⇒ 退回旧的 ≤`jitterRadiusM` 圆盘抖动（`jitterRadiusM=0` 可完全关闭）。
+ *
+ * 🆕 2026-11-30（issue #21 第 2 项）：`phoneInfo` **不再接受浏览器 UA**（原先调用方传
+ * `navigator.userAgent`，上游看到的是 `Mozilla/5.0 (Macintosh…) Chrome/…`，格式完全不对）——
+ * 改为从**设备画像**派生 `brand/model/system VX:版本`（厂商 `morningSign` 页 `onLoad` 的 `systemInfoStr` 口径）。
  */
 export function buildMornSignPayload(input: {
   point: MpMornSignPoint
   snCode: string
   token: string
   nowMs?: number
-  /** 浏览器/系统 UA（上游用它填 phoneInfo；缺省给一个 Windows 串） */
-  phoneInfo?: string
+  /** 设备画像 id（`src/mp/deviceProfile.ts`）；缺省 = 默认画像 */
+  deviceProfileId?: string
   /** 坐标随机抖动半径（米）；缺省 `COORD_JITTER_RADIUS_M`，传 0 关闭。传了 `zone` 时**忽略本项** */
   jitterRadiusM?: number
   /** 随机数源（测试注入） */
@@ -235,7 +255,7 @@ export function buildMornSignPayload(input: {
     baseStation: '',
     longitude: coord.longitude,
     latitude: coord.latitude,
-    phoneInfo: String(input.phoneInfo || 'microsoft&microsoft&Windows 11 x64').slice(0, 512),
+    phoneInfo: phoneInfoMornSignOf(resolveDeviceProfile(input.deviceProfileId)).slice(0, 512),
     mac: '',
     pointId: point.pointId,
     appVersion: '1.0.0',

@@ -34,6 +34,7 @@ import { newLocalRecordId } from '~/utils/mp/recordState'
 // 🆕 2026-09-29（issue #13）：研途健行的"目标里程"归一化入口（与跑步页显示**同一个函数**）
 import { YTU_TARGET_KM_FALLBACK, clampYtuTargetKm } from '~/utils/mp/ytuRun'
 import { toSubmitRunType, type MpRunLine, type MpScoreDetailRequest, type MpScoreRequest } from '~/src/mp/types'
+import { getActiveDeviceProfileId } from '~/utils/mp/deviceProfile'
 import { DEMO_PASS_POINTS, demoScantronId } from '~/src/mp/demo'
 import { DEMO_STEP_M, REAL_STEP_M, TICK_MS, clampJitterSigmaM, createRunState, type DemoStateApi } from './state'
 import type { DemoRecordsApi } from './records'
@@ -41,6 +42,26 @@ import type { DemoRecordsApi } from './records'
 /** 跑步计时器放在模块级：整个应用只有一个（多个组件调用 useMpDemo 不会各起一个） */
 let timer: ReturnType<typeof setInterval> | null = null
 let lastFitAt = 0
+
+/**
+ * 🆕 2026-11-30（issue #21 第 3 项）：**模拟跑表的纵向速度扰动状态**（Ornstein–Uhlenbeck）。
+ *
+ * 为什么需要：原来 `tick()` 每拍都按**恒定配速**推进 `distanceM` ⇒ 瞬时速度零方差。
+ * 而真机 GPS + 真人步频的瞬时配速**一定**有起伏（尺度约十几秒的慢漂 + 每步的小抖动），
+ * "每秒都精确等于名义配速"是最容易被统计出来的机器特征。
+ *
+ * 口径：松弛时间 8 s（`TICK_MS / 1000 × speed` 按模拟秒缩放，倍速下同样成立）、
+ * 稳态标准差 0.08、步间微扰 0.025，总系数夹在 `[0.75, 1.25]`（绝不产生"瞬移"级别的速度）。
+ * 状态在 `start()` / `reset()` 归零 ⇒ 同一局的轨迹不受上一局影响。
+ */
+let simSpeedDev = 0
+
+/** 标准正态（Box–Muller）：`Math.random()` 两次组合 */
+function nextUnitNormal(): number {
+  const u1 = Math.max(1e-12, Math.random())
+  const u2 = Math.random()
+  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2)
+}
 
 /**
  * 🆕 2026-09-22（issue #12）：**服务端未下发线路的任务**（自由路线任务，如"研途健行"）的几何来源。
@@ -198,7 +219,17 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
   const tick = () => {
     if (run.value.status !== 'running') return
     const simulatedSeconds = (TICK_MS / 1000) * run.value.speed
-    const metersPerSecond = 1000 / run.value.paceSecPerKm
+    /**
+     * 🆕 issue #21 第 3 项：**连续时间 OU 速度扰动**（离散精确解）。
+     * `decay = exp(-Δt/τ)`（τ = 8 s），`innovStd = σ·√(1-decay²)` 保证稳态方差恒为 σ²，
+     * 与倍速（`simulatedSeconds` 缩放）无关 —— 1× 与 6× 的"速度起伏形状"一致。
+     */
+    const decay = Math.exp(-simulatedSeconds / 8)
+    const innovStd = 0.08 * Math.sqrt(Math.max(0, 1 - decay * decay))
+    simSpeedDev = decay * simSpeedDev + innovStd * nextUnitNormal()
+    // 步间微扰（人每一步落点都不会完全一样）+ 总系数夹紧
+    const speedFactor = Math.max(0.75, Math.min(1.25, 1 + simSpeedDev + 0.025 * nextUnitNormal()))
+    const metersPerSecond = (1000 / run.value.paceSecPerKm) * speedFactor
     run.value.elapsedS += simulatedSeconds
     run.value.distanceM += simulatedSeconds * metersPerSecond
 
@@ -478,9 +509,20 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
               normalSign: outwardNormalSign(resolved?.geometry ?? geometry, ringsForPlan),
             }
           : undefined
+      /**
+       * 🆕 issue #21 第 3 项：**点距按 1 秒配速对齐**（仅真实线路）。
+       * 明细点的 `time` 是等间隔 1 秒 ⇒ 点距就是"1 秒跑多远"。原来固定 `REAL_STEP_M = 3 m`
+       * 等于假设配速恒为 5:33/km，与实际配速不符（跑 6:30 时点距 3 m ⇒ 算出来的速度比真值快 20%）。
+       * 缺省/非法配速回落 `REAL_STEP_M`；夹在 `[1.8, 4.5] m`（覆盖 6:30~3:42 配速，不会过稀/过密）。
+       */
+      const paceMatchedStepM = isRealLine
+        ? (Number.isFinite(plan.paceSecPerKm) && plan.paceSecPerKm > 0
+            ? Math.min(4.5, Math.max(1.8, 1000 / Math.max(120, plan.paceSecPerKm)))
+            : REAL_STEP_M)
+        : DEMO_STEP_M
       const generated = generateCorridorRoute(geometry, {
         targetKm: plan.targetKm,
-        stepM: isRealLine ? REAL_STEP_M : DEMO_STEP_M,
+        stepM: paceMatchedStepM,
         drift: true,
         seed: newRunSeed(),
         smoothRoute: smoothRouteForThisRun,
@@ -526,6 +568,7 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
         windowConflictDetail: plan.windowConflictDetail,
       }
       lastFitAt = 0
+      simSpeedDev = 0
       refreshFitDegree(true)
       stopTimer()
       timer = setInterval(tick, TICK_MS)
@@ -621,6 +664,8 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
         scantronId,
         startMs: endedAtMs - durationSeconds * 1000,
         endMs: endedAtMs,
+        // 🆕 issue #21：预览与实发**同一份设备画像**（E33 的教训：预览与实发必须同形）
+        deviceProfileId: getActiveDeviceProfileId(),
       },
       { runType: submitRunType },
     )
@@ -643,6 +688,7 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
       scantronId,
       startMs: endedAtMs - durationSeconds * 1000,
       endMs: endedAtMs,
+      deviceProfileId: getActiveDeviceProfileId(),
     })
 
     /**
@@ -723,6 +769,7 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
 
   const reset = () => {
     stopTimer()
+    simSpeedDev = 0
     run.value = createRunState()
   }
 

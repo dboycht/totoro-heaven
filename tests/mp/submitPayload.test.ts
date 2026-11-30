@@ -11,12 +11,21 @@ import {
   buildScoreDetailRequest,
   buildScoreRequest,
   toSubmitPoints,
-  MP_CLIENT_VERSION,
-  MP_PHONE_INFO_BEGIN,
-  MP_PHONE_INFO_SCORE,
   type RealSubmitContext,
 } from '../../utils/mp/submitPayload.ts'
+import {
+  DEFAULT_DEVICE_PROFILE_ID,
+  phoneInfoBeginOf,
+  phoneInfoScoreOf,
+  resolveDeviceProfile,
+} from '../../utils/mp/deviceProfile.ts'
 import type { MpRunLine, MpSunrunTask } from '../../src/mp/types.ts'
+
+/**
+ * 🆕 issue #21：报文里的 `version` / `phoneInfo` 来自**设备画像**。
+ * 本文件按**默认画像**断言（界面/存储不可用时就是它）——「写入哪个值」由 `deviceProfile.test.ts` 守。
+ */
+const profile = resolveDeviceProfile(DEFAULT_DEVICE_PROFILE_ID)
 
 const line: MpRunLine = {
   pointId: 'sunrunLine-20210918000001',
@@ -61,14 +70,14 @@ test('buildRunBeginRequest：paperId 取线路 taskId、lineId 取 pointId、fac
   const req = buildRunBeginRequest({ line, runType: 0 })
   assert.deepEqual(req, {
     runType: 0,
-    version: MP_CLIENT_VERSION,
-    phoneInfo: MP_PHONE_INFO_BEGIN,
+    version: profile.wechatVersion,
+    phoneInfo: phoneInfoBeginOf(profile),
     paperId: 'sunrunTaskPaper-20210917000004',
     lineId: 'sunrunLine-20210918000001',
     faceBase64: '',
   })
   assert.equal(Object.prototype.hasOwnProperty.call(req, 'token'), false, 'getRunBegin 不带 token（照源码）')
-  assert.equal(req.phoneInfo, 'microsoft&microsoft&Windows 11 x64', '三段式')
+  assert.equal(req.phoneInfo, 'Xiaomi&23127PN0CC&Android 14', '三段式（画像派生，不是旧 Windows 串）')
 })
 
 test('buildRunBeginRequest：自由跑 runType=1 原样透传', () => {
@@ -102,8 +111,8 @@ test('buildRunBeginRequest：无线路 + paperId ⇒ paperId 取任务号、line
   const req = buildRunBeginRequest({ line: null, paperId: 'sunrunTaskPaper-20210917000004', runType: 0 })
   assert.deepEqual(req, {
     runType: 0,
-    version: MP_CLIENT_VERSION,
-    phoneInfo: MP_PHONE_INFO_BEGIN,
+    version: profile.wechatVersion,
+    phoneInfo: phoneInfoBeginOf(profile),
     paperId: 'sunrunTaskPaper-20210917000004',
     lineId: '',
     faceBase64: '',
@@ -182,8 +191,8 @@ test('buildScoreRequest：18 字段齐全且格式正确', () => {
   assert.equal(req.taskId, 'sunrunTaskPaper-20210917000004')
   assert.deepEqual(req.sunrunPathPointList, line.pointList, '官方线路点列原样带上')
   assert.equal(req.token, 'TESTTOKEN', '请求体里也带一份 token')
-  assert.equal(req.phoneInfo, MP_PHONE_INFO_SCORE)
-  assert.equal(req.version, MP_CLIENT_VERSION)
+  assert.equal(req.phoneInfo, phoneInfoScoreOf(profile), '纯品牌串（源码 || 优先级 bug 的实际结果）')
+  assert.equal(req.version, profile.wechatVersion)
   assert.equal(req.evaluateDate, '2026-09-14')
   assert.equal(req.startTime, '21:33:43')
   assert.equal(req.endTime, '21:49:43')

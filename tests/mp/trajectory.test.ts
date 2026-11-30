@@ -566,3 +566,70 @@ test('★ generateCorridorRoute：路线太短且 loop=false 时必须**显式�
   )
 })
 
+
+/**
+ * 🆕 2026-11-30（issue #21 第 3 项）：**纵向速度（步长）正态波动**。
+ *
+ * 背景：生成器原先每步固定 `stepM`，而明细点的时间戳按索引均分（1 秒/点）
+ * ⇒ 相邻点之间算出来的瞬时速度**逐点完全相同**（零方差）。真机 GPS + 真人步频一定有起伏，
+ * "每秒都精确等于名义配速"是最容易被统计出来的机器特征。
+ *
+ * 判据（四条都用可执行断言）：
+ *   ① `speedJitterRatio: 0` ⇒ 旧行为（等步长，方差 ≈ 0）；
+ *   ② 默认开启 ⇒ 步长**有可测的起伏**（变异系数落在 5%~25%，不是"噪声大到像瞬移"）；
+ *   ③ 目标里程不受影响（`km` 仍由真实几何累计，抖动只改"点怎么分布"）；
+ *   ④ 同 seed 可复现；且最大单步 < 12 m（飞点判据见 `runData.findSpeedOutliers`）。
+ */
+test('★ generateCorridorRoute：纵向速度波动 —— 关闭时等步长、开启时确有起伏（issue #21）', () => {
+  const lat0 = 32.0
+  const lng0 = 118.0
+  const dLat = 400 / 111320
+  const straight = [
+    { latitude: lat0, longitude: lng0 },
+    { latitude: lat0 + dLat, longitude: lng0 },
+  ]
+  const stepsOf = (pts: { latitude: string; longitude: string }[]) => {
+    const out: number[] = []
+    for (let i = 1; i < pts.length; i++) {
+      out.push(distanceMeters(Number(pts[i - 1]!.latitude), Number(pts[i - 1]!.longitude), Number(pts[i]!.latitude), Number(pts[i]!.longitude)))
+    }
+    return out
+  }
+  const cv = (xs: number[]) => {
+    const mean = xs.reduce((a, b) => a + b, 0) / xs.length
+    const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length)
+    return mean > 0 ? sd / mean : 0
+  }
+
+  // ① 关掉 ⇒ 旧行为：等步长（除了首点与折返/收尾，绝大多数步长一致）
+  const off = generateCorridorRoute(straight, {
+    targetKm: 1,
+    stepM: 3,
+    seed: 20260914,
+    drift: true,
+    smoothRoute: 0,
+    speedJitterRatio: 0,
+  })
+  const offSteps = stepsOf(off.points).sort((a, b) => a - b)
+  const offMid = offSteps.slice(2, -2) // 去掉首尾（收尾一步会略短）
+  const offCv = cv(offMid)
+  // ⚠️ 基线不是 0：横向 GPS 抖动本身也会让点距有 ~2% 的起伏（那是横向量，不是纵向速度）
+  assert.ok(offCv < 0.05, `关掉速度波动时步长应基本恒定（<5%），实际变异系数 ${offCv.toFixed(4)}`)
+
+  // ② 默认开启 ⇒ 起伏**明显变大**（相对基线至少 2 倍，且落在 6%~25%）
+  const on = generateCorridorRoute(straight, { targetKm: 1, stepM: 3, seed: 20260914, drift: true, smoothRoute: 0 })
+  const onSteps = stepsOf(on.points)
+  const onCv = cv(onSteps.slice(1))
+  assert.ok(onCv > Math.max(0.06, offCv * 2), `开启后步长起伏应明显大于基线（${offCv.toFixed(4)}），实际 ${onCv.toFixed(4)}（可能没接线）`)
+  assert.ok(onCv < 0.25, `起伏过大（>25%）会被当成异常配速，实际 ${onCv.toFixed(4)}`)
+
+  // ③ 目标里程不受影响（抖动只改点分布，不改总长度）
+  assert.ok(Math.abs(Number(on.km) - 1) < 0.05, `目标 1 km 实际 ${on.km} km（不应因抖动跑偏）`)
+  assert.ok(Math.abs(Number(off.km) - 1) < 0.05, `关掉时目标 1 km 实际 ${off.km} km`)
+
+  // ④ 同 seed 可复现 + 无飞点（1 秒/点 ⇒ 步长即速度，必须 < 12 m/s）
+  const again = generateCorridorRoute(straight, { targetKm: 1, stepM: 3, seed: 20260914, drift: true, smoothRoute: 0 })
+  assert.deepEqual(again.points, on.points, '同 seed 必须逐点一致（演示预览与实发同源）')
+  const maxStep = Math.max(...onSteps)
+  assert.ok(maxStep < 12, `最大单步 ${maxStep.toFixed(2)} m ⇒ 会出现飞点`)
+})

@@ -24,6 +24,7 @@
  *   兼容旧写法：`/api/mp/sunrun/getRunBegin` → `<base>/wxxcx/sunrun/getRunBegin`（自动补 `/wxxcx`）
  */
 import { MP_API_PREFIX, MP_HOST, MP_PATH_PREFIXES, MP_UPSTREAM_HEADER } from '../../../src/mp/types'
+import { MP_DEVICE_HEADER, resolveDeviceProfile } from '../../../utils/mp/deviceProfile'
 import { summarizeUpstream } from '../../../utils/mp/logFormat'
 import { RESP_BODY_MAX_BYTES, convergeLogLine, knownValuePairs, summarizeRespShape, summarizeResponseBody, unpackNote } from '../../../utils/mp/responseRecord'
 import { logError, logRawLine, summarizeRequestBody, logWarn } from '../../utils/logger'
@@ -100,8 +101,15 @@ export default defineEventHandler(async (event) => {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json;charset=UTF-8',
     'Accept': 'application/json',
-    // 与小程序端 wx.request 的默认 UA 保持一致（部分网关会识别）
-    'User-Agent': event.node.req.headers['user-agent'] || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) MicroMessenger/miniProgram',
+    /**
+     * 🆕 2026-11-30（issue #21 第 1 项）：**UA 一律取设备画像**，不再透传浏览器 UA。
+     *
+     * 原实现 `event.node.req.headers['user-agent'] || '<Windows 串>'`：从浏览器发起的请求带的是
+     * `Chrome/xxx (Macintosh; …)` —— 上游看到的"客户端"与报文体里声称的 PC 微信、与"清晨户外手机跑步"
+     * 三者互相矛盾。现在由界面选择的画像统一派生（`x-mp-device` 头，缺省 = 默认画像）。
+     * ⚠️ 画像只影响**发往上游的 UA**；本机接口鉴权仍看 `Authorization`（不相关）。
+     */
+    'User-Agent': resolveDeviceProfile(event.node.req.headers[MP_DEVICE_HEADER] as string | undefined).ua,
     // ⚠️ 始终带 Authorization：缺头发 `Bearer null`（鉴权过滤器只查存在性；E16）
     'Authorization': event.node.req.headers.authorization || 'Bearer null',
   }

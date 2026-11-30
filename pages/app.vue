@@ -93,6 +93,13 @@
       </v-col>
     </v-row>
 
+    <!-- 🆕 issue #21：设备画像（UA / phoneInfo / version 三处上报值的唯一来源） -->
+    <v-row class="mt-1">
+      <v-col cols="12">
+        <HomeDeviceProfileCard />
+      </v-col>
+    </v-row>
+
     <v-row class="mt-1">
       <v-col cols="12" md="6">
         <HomeTaskLines

@@ -19,6 +19,7 @@
  * - **一次调用只发一次上游请求**，无重试、无循环。
  */
 import { MP_ENDPOINTS, MP_HOST } from '../../../src/mp/types'
+import { resolveDeviceProfile } from '../../../utils/mp/deviceProfile'
 import { encryptLong } from '../../../utils/mp/mornSignCrypto'
 import { normalizeMornSignPaper } from '../../../utils/mp/morningSign'
 import {
@@ -33,10 +34,14 @@ import { logInfo, logWarn } from '../../utils/logger'
 import { assertLocalRequest } from '../../utils/tokenScanState'
 
 /** 先读一次任务，按 pointId 取回该点位的完整资料（taskId/坐标/qrCode） */
-async function fetchPoint(input: { snCode: string; token: string }, pointId: string) {
+async function fetchPoint(input: { snCode: string; token: string; ua: string }, pointId: string) {
   const res = await fetch(`${MP_HOST}${MP_ENDPOINTS.mornSignPaper.path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json;charset=UTF-8', Authorization: `Bearer ${input.token}` },
+    headers: {
+      'Content-Type': 'application/json;charset=UTF-8',
+      'User-Agent': input.ua,
+      Authorization: `Bearer ${input.token}`,
+    },
     body: JSON.stringify({ stuNumber: input.snCode, token: input.token }),
     signal: AbortSignal.timeout(15000),
   })
@@ -69,7 +74,8 @@ export default defineEventHandler(async (event) => {
     snCode?: string
     token?: string
     pointId?: string
-    phoneInfo?: string
+    /** 🆕 issue #21：设备画像 id（`phoneInfo` 与上游 UA 都由它派生；缺省 = 默认画像） */
+    deviceProfileId?: string
     /** 签到区域配置（每个点位一份，来自「签到区域编辑」页）；不传则退回默认圆盘抖动 */
     zone?: Record<string, unknown> | null
   }
@@ -80,8 +86,11 @@ export default defineEventHandler(async (event) => {
   if (!token) throw createError({ statusCode: 400, statusMessage: '缺少 token' })
   if (!pointId) throw createError({ statusCode: 400, statusMessage: '缺少签到点位（pointId）' })
 
+  // 🆕 issue #21 第 2 项：`phoneInfo` 与 UA **同源**派生（不再接收调用方的浏览器 UA）
+  const deviceProfile = resolveDeviceProfile(body?.deviceProfileId)
+
   // ① 提交前**重读一次**点位资料（吸取 E21/E33 的教训：绝不拿旧快照去写）
-  const { raw: taskRaw, point } = await fetchPoint({ snCode, token }, pointId)
+  const { raw: taskRaw, point } = await fetchPoint({ snCode, token, ua: deviceProfile.ua }, pointId)
 
   /**
    * ①' **纵深防御：服务端侧复查时段**（2026-09-19 审计 M3）。
@@ -129,7 +138,7 @@ export default defineEventHandler(async (event) => {
     point,
     snCode,
     token,
-    phoneInfo: body?.phoneInfo,
+    deviceProfileId: deviceProfile.id,
     zone: (body?.zone ?? null) as never,
     serverRadiusM,
   })
@@ -155,7 +164,11 @@ export default defineEventHandler(async (event) => {
   try {
     const res = await fetch(`${MP_HOST}${MP_ENDPOINTS.morningExercises.path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json;charset=UTF-8', Authorization: `Bearer ${token}` },
+      headers: {
+        'Content-Type': 'application/json;charset=UTF-8',
+        'User-Agent': deviceProfile.ua,
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({ encryptParams }),
       signal: AbortSignal.timeout(20000),
     })
