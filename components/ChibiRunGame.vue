@@ -37,6 +37,9 @@
  *    （67 / 325 / 350）跨阈值发 `emit('achieve')`，350 定格通关发 `emit('win')`
  *    （换算与阈值收口在 `utils/game/achievements.ts`，有单测）；toast 由 `app.vue` 全局渲染，
  *    面板开合走 `pause()` / `resume()`（原版 `stop()` / `play()`）。
+ *    定格时还要补两件事（issue #29）：① 原版只在撞死时刷新最高分，通关这一路要自己写 `highestScore`
+ *    并补画 HUD 的「HI」；② 把原版 `play()` 在定格期间堵住 —— 空格 / 窗口重新聚焦都会调它，
+ *    否则遮罩后面的跑道会继续跑、分数涨过 350。
  *
  * ⑦ **整局开局与退出**（原版进入可开局状态的方法，这里补上）：
  *    · 「再来一局」= `startGame()`（把画面切回初始宽度、挂回可见性监听）+ `restart()`
@@ -60,12 +63,20 @@ interface TrexRunner {
   dimensions: { WIDTH: number; HEIGHT: number }
   canvas?: HTMLCanvasElement
   canvasCtx?: CanvasRenderingContext2D
-  distanceMeter?: { calcXPos: (width: number) => void }
+  distanceMeter?: {
+    calcXPos: (width: number) => void
+    /** 把原始距离换算成 HUD 的「HI xxxxx」并记住（只改数据，不落像素） */
+    setHighScore?: (distance: number) => void
+    /** 按给定距离重画当前分数与「HI xxxxx」（定格后补画，主循环不会再画了） */
+    update?: (deltaTime: number, distance: number) => void
+  }
   tRex?: { xPos: number; yPos: number; jumping?: boolean; update?: (deltaTime: number, status?: string) => void }
   /** 原版清屏（只按初始逻辑尺寸）—— 我们要换成清整块画布 */
   clearCanvas?: () => void
   /** 本局逻辑距离（原版每帧累加；HUD 分数 = Math.round(distanceRan * 0.025)） */
   distanceRan?: number
+  /** 原版记的最高分（原始距离；原版只在撞死时更新，通关走 stop 分支，须自己补） */
+  highestScore?: number
   /** 本局累计时间（`restart()` 归零；一度累积到 `CLEAR_TIME` 才允许复活） */
   runningTime?: number
   /** 是否已撞死（`restart()` 会把它置回 false） */
@@ -120,7 +131,18 @@ const watchScore = () => {
   winFired = true
   cancelAnimationFrame(winRaf)
   winRaf = 0
-  currentRunner.stop?.()
+  const runner = currentRunner
+  runner.stop?.()
+  // 原版只在撞死（gameOver）时刷新最高分；通关走的是 stop 分支，不补的话 HUD 的「HI」还停在
+  // 上一次撞死的分数（issue #29）。口径与 gameOver 一致：原始距离的 ceil，再由 HUD 换算成 350。
+  const distance = Math.ceil(runner.distanceRan ?? 0)
+  if (distance > (runner.highestScore ?? 0)) {
+    runner.highestScore = distance
+    runner.distanceMeter?.setHighScore?.(distance)
+  }
+  // 主循环已停、不会再开一帧：按定格距离把「当前分数」与「HI」一起补画一次。
+  // （逐帧读 distanceRan 时，HUD 最后画出的那一帧可能还是 349，所以不能只补画 HI）
+  runner.distanceMeter?.update?.(0, distance)
   emit('win', score)
 }
 
@@ -505,6 +527,16 @@ async function boot(): Promise<void> {
     // ⑥ 分数监听（1.3.5 第二批）：里程碑成就 + 通关定格，见文件头 ⑥ 与 watchScore 的注释
     currentRunner = runner
     liveRunner = runner
+    // 通关定格后堵住原版的"恢复"入口（issue #29）：遮罩期间空格 / 窗口重新聚焦都会走 play()，
+    // 一恢复，背景跑道继续动、HUD 分数会涨过 350。这里只包 play；「再来一局」走 restart()，不经它，
+    // 由 restartGame() 先把 winFired 置回 false。
+    const nativePlay = runner.play?.bind(runner)
+    if (nativePlay) {
+      runner.play = () => {
+        if (winFired) return
+        nativePlay()
+      }
+    }
     startWatchScore()
     // 仅用于端到端验证（`_mp-analyze/scratch/verify_game_guide.mjs` 注入 distanceRan
     // 直接触发通关，省去真跑 300 分的一分多钟）；不承载敏感信息、不影响外观。
