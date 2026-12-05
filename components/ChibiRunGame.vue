@@ -114,8 +114,9 @@ const firedAch = new Set<string>()
  *   ① 先检查里程碑成就（67 / 325 / 350，`THRESHOLD_ACHIEVEMENTS`）——跨过阈值就 `emit('achieve')`，
  *      同一局同一枚只发一次（是否弹 toast 由 play.vue 的持久解锁状态决定）；
  *   ② 达到 `WIN_SCORE`（350）当帧调原版 `stop()` 定格并 `emit('win')`。
- * rAF 每帧检查 ⇒ 超调不超过一帧（约 0.15 分），HUD 定格在 350，不会涨过头。
- * ⚠️ 原版逻辑一行未改：只读 `distanceRan` 与调用 `stop`/`startGame`/`play` 这几个原版公开成员。
+ * rAF 每帧检查 ⇒ 判定误差不超过一帧（约 0.15 分）；定格时按判定距离补画 HUD，显示正好 350。
+ * ⚠️ 原版逻辑一行未改：只读写原版公开成员（`distanceRan` / `highestScore` / `distanceMeter` /
+ *    `stop` / `play` 等），不碰 `public/trex/runner.js`。
  */
 const watchScore = () => {
   winRaf = requestAnimationFrame(watchScore)
