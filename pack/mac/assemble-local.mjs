@@ -238,6 +238,7 @@ async function selfTest() {
 
   let ok = false
   let title = ''
+  let detail = ''
   const deadline = Date.now() + SELFTEST_TIMEOUT_MS
   while (Date.now() < deadline && child.exitCode === null) {
     try {
@@ -247,6 +248,15 @@ async function selfTest() {
         const m = html.match(/<title>([^<]*)<\/title>/)
         title = m ? m[1].trim() : ''
         if (html.includes('龙猫天堂') || html.includes('Totoro Heaven')) {
+          // HTTP 200 + 标题只能证明"服务活着"，不能证明**客户端能挂载**：
+          // dev 形态的 .output 会把 <script> 指向 Vite dev 的绝对路径（/@vite/client、
+          // /_nuxt/<本机绝对路径>/...），独立起服务时这些模块 404 ⇒ <div id="__nuxt"> 永远为空 ⇒ 白屏。
+          // 所以必须再逐个拉一遍入口模块，任一非 2xx 就判不合格。
+          const moduleError = await checkClientModules(html, port)
+          if (moduleError) {
+            detail = moduleError
+            break
+          }
           ok = true
           break
         }
@@ -256,7 +266,7 @@ async function selfTest() {
     }
     await new Promise((r) => setTimeout(r, 600))
   }
-  const exitedEarly = child.exitCode !== null && !ok
+  const exitedEarly = child.exitCode !== null && !ok && !detail
   await stopChild(child)
   fs.rmSync(SELFTEST_DIR, { recursive: true, force: true })
 
@@ -265,9 +275,22 @@ async function selfTest() {
   return {
     ok: false,
     port,
-    detail: exitedEarly ? '启动进程提前退出' : `等待 ${SELFTEST_TIMEOUT_MS / 1000}s 未就绪`,
+    detail: detail || (exitedEarly ? '启动进程提前退出' : `等待 ${SELFTEST_TIMEOUT_MS / 1000}s 未就绪`),
     logTail: tail,
   }
+}
+
+/** 逐个拉首页引用的入口模块；返回第一条错误描述，全通返回 '' */
+async function checkClientModules(html, port) {
+  const refs = [...html.matchAll(/(?:src|href)="(\/_nuxt\/[^"]+)"/g)].map((m) => m[1])
+  if (refs.length === 0) return '首页没有引用任何 /_nuxt/ 模块（产物不完整）'
+  const stale = refs.find((r) => r.includes('@vite') || r.includes('/node_modules/'))
+  if (stale) return `产物是 dev 形态（引用了 ${stale}），独立服务下必然白屏；请重跑完整构建`
+  for (const ref of refs) {
+    const res = await fetch(`http://127.0.0.1:${port}${ref}`)
+    if (!res.ok) return `客户端模块 ${res.status}：${ref}`
+  }
+  return ''
 }
 
 /* ===== 主流程 ===== */
