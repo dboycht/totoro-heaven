@@ -115,6 +115,12 @@ export function useMpDemo() {
     setSpeedJitter: state.setSpeedJitter,
     speedRho: state.speedRho,
     setSpeedRho: state.setSpeedRho,
+    /**
+     * 🆕 2026-12-06（用户口径「配速换成滑杆」）：**上一次拖到的配速**（秒/公里，`null` = 没记过）。
+     * 与上面几个不同：它**跨会话落盘**（用户就要"记住 5 分配"），只在用户拖动滑杆时写。
+     */
+    paceMemorySec: state.paceMemorySec,
+    setPaceMemory: state.setPaceMemory,
     records: records.records,
     term: records.term,
     stats: records.stats,

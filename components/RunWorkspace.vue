@@ -832,23 +832,18 @@
                   恢复自动
                 </v-btn>
               </div>
-              <v-select
-                v-model="run.paceSecPerKm"
-                :items="paceItems"
-                item-title="label"
-                item-value="value"
-                label="配速档位"
-                density="comfortable"
+              <PaceSlider
+                :model-value="paceSliderValue"
+                :min="paceBounds.min"
+                :max="paceBounds.max"
+                :bounded="paceBounds.bounded"
                 :disabled="isBusy"
+                :note="pacePickNote"
                 class="mb-1"
-                @update:model-value="onPaceSelect"
-              >
-                <!-- 🆕 2026-11-24：长说明从 label 挪进悬停注释（label 太长会被截成"配速档位（按里程与时间要求四等分；结算在这一…"） -->
-                <v-tooltip activator="parent" location="start" max-width="380">
-                  按<b>本次里程</b>与任务的<b>时间要求</b>换算出配速上下限，四等分出「最高速 / 中速 / 低速」三档；
-                  结算时在所选档位的那一段内随机抽一个（避开整分钟）。
-                </v-tooltip>
-              </v-select>
+                @update:model-value="onPaceSlide"
+                @drag-end="onPaceSlideEnd"
+                @reroll="rerollPace"
+              />
               <div class="text-caption text-medium-emphasis mb-2">{{ ytuWindowText }}</div>
               <v-alert type="success" variant="tonal" density="compact" class="mb-2">
                 <div class="font-weight-bold">本次将生成</div>
@@ -857,39 +852,32 @@
                   速度 <b>{{ ytuPreview.speedKmh.toFixed(1) }} km/h</b>　·　里程 <b>{{ formatYtuTargetKm(ytuPreview.km) }} km</b>
                 </div>
                 <div class="text-caption mt-1">
-                  开跑时会按<b>所选档位</b>在这个区间内重新采样一次（每次跑的数都不一样，但始终落在任务允许范围内）。
+                  开跑时按<b>滑杆上的这个值</b>生成（不会重新采样；想换一个就点「换一个」）。
                 </div>
               </v-alert>
             </div>
 
-            <!-- 其余（非"未下发线路"的）任务：配速策略只有一个下拉，口径与旧版一致 -->
+            <!-- 其余（非"未下发线路"的）任务：配速只有一个滑杆（2026-12-06 前是"三档下拉"） -->
             <div v-if="!routeIsFree" class="mb-3">
-              <v-select
-                v-model="run.paceSecPerKm"
-                :items="paceItems"
-                item-title="label"
-                item-value="value"
-                label="配速档位"
-                density="comfortable"
+              <PaceSlider
+                :model-value="paceSliderValue"
+                :min="paceBounds.min"
+                :max="paceBounds.max"
+                :bounded="paceBounds.bounded"
                 :disabled="isBusy"
+                :note="pacePickNote"
                 class="mb-1"
-                @update:model-value="onPaceSelect"
+                @update:model-value="onPaceSlide"
+                @drag-end="onPaceSlideEnd"
+                @reroll="rerollPace"
               >
-                <v-tooltip activator="parent" location="start" max-width="380">
-                  按<b>本次里程</b>与任务的<b>时间要求</b>换算出配速上下限，四等分出「最高速 / 中速 / 低速」三档；
-                  结算时在所选档位的那一段内随机抽一个（避开整分钟）。
-                </v-tooltip>
-              </v-select>
-              <div v-if="paceGearsForUi" class="text-caption text-medium-emphasis">
-                本次计划里程 <b>{{ pacePlanKmForUi }} km</b> ⇒ 配速区间
-                <b>{{ formatPace(Math.round(paceWindowForUi.lo)) }}~{{ formatPace(Math.round(paceWindowForUi.hi)) }} /km</b>
-                
-              </div>
+                <template #prefix>本次计划里程 <b>{{ pacePlanKmForUi }} km</b> ⇒ </template>
+              </PaceSlider>
               <div v-if="paceWindowNote" class="text-caption text-warning mt-1">{{ paceWindowNote }}</div>
             </div>
 
-            <!-- 🆕 2026-11-18（用户口径）：真实路径的配速来源 + 「随机」按钮。
-                 有归档用时 ⇒ 结算用归档；没有 ⇒ 用上方选的值，但可以用这个按钮抖到非整分钟（如 6'11"）。 -->
+            <!-- 🆕 2026-11-18（用户口径）：真实路径的配速来源。
+                 2026-12-06 起：拖了滑杆 ⇒ 用拖的值；没拖 ⇒ 归档用时优先。 -->
             <div v-if="isRealPathRun" class="mb-3">
               <div class="text-caption text-medium-emphasis mb-1">
                 配速来源：<b>{{ realPathPaceSourceText }}</b>
@@ -906,19 +894,6 @@
                   调试：看截断对不对
                 </v-btn>
               </div>
-              <v-btn
-                block
-                variant="tonal"
-                prepend-icon="mdi-dice-multiple-outline"
-                :disabled="isBusy"
-                @click="randomizeRealPathPace"
-              >
-                随机配速
-                <v-tooltip activator="parent" location="top" max-width="380">
-                  在<b>所选档位</b>那一段内随机抽一个配速（以该分界点为中心、区间 ÷ 4 为半径），
-                  并避开整分钟（如 6'11"）；点一次换一个，结算改用抽到的值。
-                </v-tooltip>
-              </v-btn>
             </div>
 
             <div class="d-flex flex-column ga-2">
@@ -1590,15 +1565,20 @@ import {
 } from '~/utils/mp/ytuRun'
 // 🆕 2026-09-29（issue #13）：配速**在任务允许区间内采样**（本次实际配速与"任务允许区间"同源）
 import {
-  PACE_GEARS,
   newRunSeed,
-  paceGearPoints,
   paceWindowCrossNote,
   planRealisticRun,
   previewPlannedKm,
-  randomRealPathPace,
   runPaceWindow,
 } from '~/utils/mp/realism'
+// 🆕 2026-12-06（用户口径「配速换成滑杆 + 记住上次几分配」）：滑杆范围 / 初始值 / 记忆值全在纯模块里
+import {
+  PACE_SLIDER_STEP,
+  clampPaceToBounds,
+  paceSliderBounds,
+  pickInitialPace,
+  rerollPaceInBucket,
+} from '~/utils/mp/pacePick'
 // 🆕 2026-11-03（1.3.6 需求②）「每轮换圈」：圈数/每圈用时/斜率校验/初始图 —— 全是纯函数（有单测）
 import {
   DEFAULT_LANE_COUNT,
@@ -1666,6 +1646,9 @@ const {
   setSpeedJitter,
   speedRho,
   setSpeedRho,
+  /** 🆕 2026-12-06：配速记忆（`null` = 没记过；**这条跨会话落盘**，只在用户拖滑杆时写） */
+  paceMemorySec,
+  setPaceMemory,
 } = useMpDemo()
 const {
   profile: realProfile,
@@ -2376,8 +2359,15 @@ const paceWindowForUi = computed(() =>
     pacePlanKmForUi.value,
   ),
 )
-/** 三个档位点（区间不可用时为 null ⇒ 下拉退回旧的三档基线） */
-const paceGearsForUi = computed(() => paceGearPoints(paceWindowForUi.value))
+/**
+ * 🆕 2026-12-06（用户口径「配速换成滑杆」）：滑杆两端 = 本次任务允许区间（整数秒）；
+ * 区间不可用时退回固定 `4'00"~10'00"`（`bounded=false`，界面据此换一句文案）。
+ */
+const paceBounds = computed(() => paceSliderBounds(paceWindowForUi.value))
+/** 滑杆当前位置（**始终夹在范围内**：任务变了、记忆值越界都由 `pickInitialPace` 先算好） */
+const paceSliderValue = computed(() => clampPaceToBounds(run.value.paceSecPerKm, paceWindowForUi.value))
+/** 「上次配速越界取中点」这类提示（空串 = 不显示） */
+const pacePickNote = ref('')
 /** 按时长窗生成、但时长窗与任务速度窗不一致时的一句如实说明（空串 = 不用提醒） */
 const paceWindowNote = computed(() => paceWindowCrossNote(paceWindowForUi.value))
 const realPathHasRecordedTime = computed(() => {
@@ -2385,55 +2375,89 @@ const realPathHasRecordedTime = computed(() => {
   const seconds = parseDuration(meta?.usedTime ?? '')
   return seconds > 0 && Number(meta?.km) > 0
 })
-const realPathPaceSourceText = computed(() =>
-  realPathHasRecordedTime.value ? '归档记录（那场真跑的用时）' : '上方所选档位点（这条路径没带真实用时）',
-)
-/** 随机按钮用的任务允许区间（与模拟跑、界面显示同一处判据） */
-const realPathPaceWindow = computed(() =>
-  runPaceWindow(
-    {
-      requiredKm: realPathKm.value,
-      minSpeedKmh: activeTask.value?.minSpeed,
-      maxSpeedKmh: activeTask.value?.maxSpeed,
-      minMinutes: activeTask.value?.minTime,
-      maxMinutes: activeTask.value?.maxTime,
-    },
-    realPathKm.value,
-  ),
-)
 /**
- * 「随机」按钮：把配速抖到任务允许区间内的一个**非整分钟**值（如 6'11"）。
- * ⚠️ 必须写进 `run.realPathPaceSeconds`：否则下次结算会重新用归档/下拉把它盖掉
- *   （第一次实现就踩了这个：随机只在当前这笔有效，重算即失效）。
+ * 🆕 2026-12-06（用户口径「拖动才覆盖归档」）：真实路径的配速到底用哪一份，按三条优先级说清楚 ——
+ *   ① 用户拖过滑杆 ⇒ 用他拖的值（`realPathPaceSeconds`）；
+ *   ② 否则有归档用时 ⇒ 用归档；
+ *   ③ 都没有 ⇒ 用滑杆上的初始值。
  */
-const randomizeRealPathPace = () => {
-  const pace = randomRealPathPace({
-    /** 🆕 2026-11-24：以**当前所选档位**为中心、区间 ÷ 4 为半径抽（用户口径） */
-    gear: run.value.paceGear,
-    basePaceSecPerKm: run.value.paceSecPerKm,
-    window: realPathPaceWindow.value,
-    targetKm: realPathKm.value,
+const realPathPaceSourceText = computed(() => {
+  if (Number(run.value.realPathPaceSeconds ?? 0) > 0) return '你拖的滑杆值（覆盖归档）'
+  return realPathHasRecordedTime.value ? '归档记录（那场真跑的用时）' : '滑杆初始值（这条路径没带真实用时）'
+})
+/**
+ * 用户拖动滑杆（松手时）—— 三条动作，缺一条都会出问题：
+ *   ① 记进「上次配速」（用户口径：**只有他亲手拖才写**记忆）；
+ *   ② 真实路径写进 `run.realPathPaceSeconds`：否则结算会重新用归档用时盖掉他拖的值
+ *      （用户 2026-12-06 口径「拖动才覆盖归档」）；
+ *   ③ 清掉越界提示（他已经自己选好了）。
+ */
+const onPaceSlideEnd = () => {
+  const pace = paceSliderValue.value
+  setPaceMemory(pace)
+  if (isRealPathRun.value) run.value.realPathPaceSeconds = pace
+  pacePickNote.value = ''
+  logInfo('run', '配速滑杆：用户拖动', { paceSecPerKm: pace, km: pacePlanKmForUi.value })
+}
+
+/**
+ * 拖动过程中只写内存值（不落盘、不碰 `realPathPaceSeconds`）——
+ * 落盘留给松手（`onPaceSlideEnd`），否则一次拖动会写几十次 localStorage。
+ */
+const onPaceSlide = (v: unknown) => {
+  run.value.paceSecPerKm = clampPaceToBounds(v, paceWindowForUi.value)
+}
+
+/**
+ * 「换一个」：**在当前值所在的整分钟桶内**重抽一个（用户口径「5 分配周围」）。
+ * 真实路径同时写 `realPathPaceSeconds`（等同原来那个「随机配速」按钮的作用）。
+ */
+const rerollPace = () => {
+  const pace = rerollPaceInBucket({
+    currentSec: run.value.paceSecPerKm,
+    window: paceWindowForUi.value,
+    rng: Math.random,
   })
-  run.value.realPathPaceSeconds = pace
   run.value.paceSecPerKm = pace
-  run.value.durationOverrideSeconds = undefined
-  logInfo('run', '真实路径：用户点「随机配速」', { paceSecPerKm: pace, km: realPathKm.value })
-  showSnackbar(`已随机为 ${formatPace(pace)} /km（这条路径的结算改用该值，时长按它重算）`, 'info')
+  if (isRealPathRun.value) run.value.realPathPaceSeconds = pace
+  pacePickNote.value = ''
+  setPaceMemory(pace)
+  logInfo('run', '配速：用户点「换一个」', { paceSecPerKm: pace })
 }
+
 /**
- * 随机配速只属于**当前这条真实路径**：换预设就清掉。
- * 用户手改「配速档位」下拉也清掉（他明确选了别的档，随机值不该再压着它）。
+ * **进入任务时生成滑杆初始值**（用户口径「下次自动摆到 5'XX」）。
+ *
+ * 触发条件：换任务 / 换线路 / 换真实路径预设 / 区间变化（里程或时间要求变了）。
+ * ⚠️ 正在跑或暂停时**不动**（否则会改掉这一笔已定的配速）。
+ * ⚠️ 用签名去重：同一组条件只算一次，避免任何无关重渲染把用户拖好的值冲掉。
  */
-const onPaceSelect = (v: unknown) => {
-  const n = Number(v)
-  /** 🆕 2026-11-24：选中的是四等分档位之一 ⇒ 记下档位键（结算按它在段内随机） */
-  const hit = paceGearsForUi.value?.find((g) => g.paceSecPerKm === n)
-  if (hit) run.value.paceGear = hit.key
-  /** 用户明确选了别的档 ⇒ 之前那笔"随机配速"不该再压着它 */
-  if (run.value.realPathPaceSeconds && n > 0 && n !== run.value.realPathPaceSeconds) {
-    run.value.realPathPaceSeconds = undefined
-  }
+const pacePickSignature = ref('')
+const applyInitialPace = () => {
+  if (run.value.status === 'running' || run.value.status === 'paused') return
+  const sig = [
+    activeTask.value?.taskId ?? '',
+    activeTask.value?.paperId ?? '',
+    pacePlanKmForUi.value.toFixed(2),
+    String(paceBounds.value.min),
+    String(paceBounds.value.max),
+    isRealPathRun.value ? 'realpath' : 'sim',
+    run.value.lineId,
+  ].join('|')
+  if (sig === pacePickSignature.value) return
+  pacePickSignature.value = sig
+  const pick = pickInitialPace({
+    rememberedSec: paceMemorySec.value,
+    window: paceWindowForUi.value,
+    rng: Math.random,
+  })
+  run.value.paceSecPerKm = pick.paceSecPerKm
+  /** 新初始值 ≠ 用户拖过的那笔 ⇒ 归档重新生效（用户口径「不拖就用归档」） */
+  run.value.realPathPaceSeconds = undefined
+  pacePickNote.value = pick.note
 }
+
+
 /** 这个预设的道数 / 基准道次（换圈图的 Y 轴范围与 y0） */
 const lanePlanLaneCount = computed(() => Number(lanePlanEntry.value?.laneCount ?? 0) || DEFAULT_LANE_COUNT)
 const lanePlanBaseLane = computed(() => {
@@ -2641,15 +2665,6 @@ const speedItems = [
   { value: 60, label: '60×（约 21 秒）' },
   { value: 600, label: '600×（约 2 秒，看结果用）' },
 ]
-/**
- * **兜底**的三档基线：只在"任务两个窗都没下发"（算不出区间）时出现在下拉里。
- * 正常任务走四等分档位（`PACES_GEARS` → `paceGearsForUi`）。
- */
-const PACE_PRESETS = [
-  { value: 330, label: `5'30" /km（较快）` },
-  { value: 360, label: `6'00" /km（常规）` },
-  { value: 390, label: `6'30" /km（轻松）` },
-] as const
 // ---------- 🆕 2026-09-29（GitHub issue #13）：研途健行的"路径与配速设置" ----------
 /**
  * 本次判定的任务是不是**服务端未下发线路**的那种（研究生院「研途健行」）。
@@ -2785,6 +2800,28 @@ const ytuPreviewSeed = ref(newRunSeed())
 watch([() => activeTask.value?.taskId, () => activeTask.value?.paperId, () => activeTask.value?.mileage], () => {
   ytuPreviewSeed.value = newRunSeed()
 })
+
+/**
+ * 🆕 2026-12-06：**进入任务时生成滑杆初始值**的注册点。
+ *
+ * ⚠️ 必须注册在这里、不能跟着 `applyInitialPace()` 一起放在前面 —— 它算区间要经过
+ *    `pacePlanKmForUi` → `ytuTargetKmForUi`，而后者声明在 2800 行附近；
+ *    `{ immediate: true }` 会在 setup 期间**同步**执行一次回调，放前面就撞上
+ *    `Cannot access 'ytuTargetKmForUi' before initialization`（本轮实测踩到一次）。
+ */
+watch(
+  [
+    () => activeTask.value?.taskId,
+    () => activeTask.value?.paperId,
+    () => activeTask.value?.mileage,
+    () => paceBounds.value.min,
+    () => paceBounds.value.max,
+    () => run.value.lineId,
+    () => isRealPathRun.value,
+  ],
+  () => applyInitialPace(),
+  { immediate: true },
+)
 /**
  * **任务的允许配速区间**（2026-11-24 起以时长窗为准）+ 本次**将要生成**的三件套（配速 / 时长 / 速度）。
  *
@@ -2814,53 +2851,14 @@ const ytuPlannedPace = computed(() => {
     maxSpeedKmh: activeTask.value?.maxSpeed,
     minMinutes: activeTask.value?.minTime,
     maxMinutes: activeTask.value?.maxTime,
-    gear: run.value.paceGear,
-    basePaceSecPerKm: run.value.paceSecPerKm,
+    /** 🔄 2026-12-06：预览与结算同源 —— 都用滑杆那个值（不再按档位采样） */
+    paceSecPerKm: run.value.paceSecPerKm,
     seed: ytuPreviewSeed.value,
   }).paceSecPerKm)
 })
 const ytuPreview = computed(() => ytuRunPreview(ytuTargetKmForUi.value, ytuPlannedPace.value, taskMileageKm.value || YTU_TARGET_KM_FALLBACK))
 /** 圈数（自动/手填都在这里算，界面只渲染它的结果） */
 const ytuLapEstimate = computed(() => estimateLaps(ytuTargetKmForUi.value, selectedLaneLengthM.value))
-/**
- * 配速下拉的选项：三个常用档 + **本次实际会用的那个值**。
- *
- * ⚠️ 必须把"实际值"塞进选项里，否则 Vuetify 在列表里找不到它时会**回退显示原始秒数**
- *    （issue #13 截图里那个"514"就是这么来的：`v-select` 对不在 items 里的值会 `transformItem` 成
- *     `title = 值本身`，见 `vuetify/lib/composables/list-items.js` 的 "Not an existing item" 分支）。
- */
-const paceItems = computed<{ value: number; label: string }[]>(() => {
-  const items: { value: number; label: string }[] = []
-  const gears = paceGearsForUi.value
-  if (gears) {
-    /**
-     * 🆕 2026-11-24（用户口径）：下拉不再给固定基线，而是**按本次里程与时间要求四等分出来的三个档位**
-     * （最高速 / 中速 / 低速）。标签里带上该档的随机范围，用户看得见"点随机配速会落在哪一段"。
-     */
-    for (const g of gears) {
-      items.push({
-        value: g.paceSecPerKm,
-        label: `${g.label} · ${formatPace(g.paceSecPerKm)} /km（档内 ${formatPace(Math.round(g.lo))}~${formatPace(Math.round(g.hi))}）`,
-      })
-    }
-  } else {
-    /** 区间不可用（任务两个窗都没下发）⇒ 退回旧的三档固定基线，行为与旧版逐字一致 */
-    for (const x of PACE_PRESETS) items.push({ value: x.value, label: String(x.label) })
-  }
-  /**
-   * ⚠️ 必须把**当前值**塞进选项里，否则 Vuetify 在列表里找不到它时会**回退显示原始秒数**
-   *    （issue #13 截图里那个"514"就是这么来的）。真实路径带归档用时 ⇒ 这里显示的就是归档反算值。
-   *
-   * 🔴 2026-11-24 修：**只加这一行**。上一版还把 `ytuPlannedPace`（预览出来的计划值）也当成
-   *    "本次实际会用这个"塞进来 ⇒ 下拉里出现两三条同名同义的项（用户实测问到"为啥会有两个"）。
-   *    计划值本来就有它的展示位置（研途健行块的「本次将生成」），不该混进"档位选择"里。
-   */
-  const actual = Number(run.value.paceSecPerKm)
-  if (Number.isFinite(actual) && actual > 0 && !items.some((x) => x.value === actual)) {
-    items.unshift({ value: actual, label: `${formatPace(actual)} /km（当前值 · 本次结算按它算）` })
-  }
-  return items
-})
 /**
  * 「目标里程」改动 ⇒ 归一化并落盘（唯一入口 `clampYtuTargetKm`），返回值回写输入框
  */

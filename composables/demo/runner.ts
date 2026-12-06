@@ -28,7 +28,7 @@ import { resolveFreePathGeometry } from '~/utils/mp/freePathGeometry'
 import { freeRouteGeometryChoice, resolveEntryName, type TrackRouteEntry } from '~/utils/mp/trackLibrary'
 // 🆕 2026-11-27（用户口径）：真实路径的**首尾修剪**（纯函数，判据与随机都在这里）
 import { planRealPathGeometry } from '~/utils/mp/realPath'
-import { newRunSeed, paceGearOf, planRealisticRun, runPaceWindow, type RunPlan } from '~/utils/mp/realism'
+import { newRunSeed, planRealisticRun, type RunPlan } from '~/utils/mp/realism'
 // 🆕 2026-10-07（用户要求）：本机记录 id（真实提交成功后要按它 / 按 settledAtMs 认领这一条）
 import { newLocalRecordId } from '~/utils/mp/recordState'
 // 🆕 2026-09-29（issue #13）：研途健行的"目标里程"归一化入口（与跑步页显示**同一个函数**）
@@ -323,11 +323,10 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
       return
     }
 
-    // 真实感规划：里程**略超**任务要求（+0.3%~+4.0%）、配速**非整分钟**且**落在任务允许区间内**。
-    // ⚠️ 2026-09-29（issue #13）：配速不再是"基线 ±3% 再夹到边界"（那会让每次提交都是同一个边界值），
-    //    改由 `planRealisticRun` 的 `runPaceWindow()` + `sampleGearPace()` 在**所选档位段内采样**
-    //    （2026-11-24：区间以时长窗为准，档位 = 区间四等分的三个分界点）
-    //    （口径与"任务允许区间"的显示同源，见 `utils/mp/realism.ts`）。
+    // 真实感规划：里程**略超**任务要求（+0.3%~+4.0%）、配速**落在任务允许区间内**。
+    // 🔄 2026-12-06（用户口径「配速换成滑杆」）：配速**就是滑杆上的那个值**（用户拖到哪就是哪），
+    //    不再按档位段内抽签；`planRealisticRun` 只做区间夹紧。
+    //    （区间口径与界面显示同源：`runPaceWindow()`，见 `utils/mp/realism.ts`）。
     // ⚠️ 阳光跑分支一定已经有 task（上面刚校验过），这里显式收窄类型，避免 TS 认为可能为 null。
     const sunrunTask = task.value
     /**
@@ -347,9 +346,11 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
             maxSpeedKmh: sunrunTask.maxSpeed,
             minMinutes: sunrunTask.minTime,
             maxMinutes: sunrunTask.maxTime,
-            /** 🆕 2026-11-24：模拟路径也按**所选档位段内随机**（与真实路径同一套口径） */
-            gear: run.value.paceGear,
-            basePaceSecPerKm: run.value.paceSecPerKm,
+            /**
+             * 🔄 2026-12-06（用户口径「滑杆」）：**滑杆值就是最终值** —— 不再按档位抽签。
+             * 用户拖到 5'23"，这一笔就按 5'23" 生成；结算只把它夹进任务区间。
+             */
+            paceSecPerKm: run.value.paceSecPerKm,
             seed: newRunSeed(),
           })
         : {
@@ -449,20 +450,13 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
          * 🆕 2026-11-24：没有随机值、也没有归档用时 ⇒ 回落**所选档位点**（而不是那个可能与
          * 实测里程不匹配的裸 `paceSecPerKm`）。档位点的窗口同样按实测里程 + 任务时间窗算。
          */
-        const fallbackWindow = runPaceWindow(
-          {
-            requiredKm: km,
-            minSpeedKmh: task.value?.minSpeed,
-            maxSpeedKmh: task.value?.maxSpeed,
-            minMinutes: task.value?.minTime,
-            maxMinutes: task.value?.maxTime,
-          },
-          km,
-        )
-        const gearFallback = paceGearOf(fallbackWindow, run.value.paceGear)?.paceSecPerKm
+        /**
+         * 🔄 2026-12-06（用户口径「滑杆」）：没有「随机配速」值时回落**滑杆值**（原先是档位点）。
+         * 归档用时仍在它前面 —— 用户口径是"拖动才覆盖归档"。
+         */
         const paceSecPerKm = picked > 0
           ? Math.max(1, Math.round(picked))
-          : (recorded?.paceSecPerKm ?? gearFallback ?? run.value.paceSecPerKm)
+          : (recorded?.paceSecPerKm ?? Math.max(1, Math.round(Number(run.value.paceSecPerKm) || 0)))
         const durationSeconds = picked > 0 ? Math.max(1, Math.round(km * paceSecPerKm)) : (recorded?.usedTimeSeconds ?? 0)
         run.value = {
           ...createRunState(),

@@ -8,8 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { newRunSeed, paceGearPoints, planRealisticRun, randomRealPathPace, runPaceWindow } from '../../utils/mp/realism.ts'
-import type { RunPaceWindow } from '../../utils/mp/realism.ts'
+import { newRunSeed, planRealisticRun, runPaceWindow } from '../../utils/mp/realism.ts'
 import { generateCorridorRoute } from '../../utils/mp/generateRoute.ts'
 import { evaluateRunAgainstTask } from '../../utils/mp/taskRules.ts'
 import type { MpSunrunTask } from '../../src/mp/types.ts'
@@ -153,64 +152,4 @@ test('端到端真实感：规划 → 生成轨迹 → 任务自检全绿，且�
   assert.ok(Number(generated.fitDegree) <= 1, `拟合度 ${generated.fitDegree} 超过上限 1.00`)
 })
 
-// ── 🆕 2026-11-18：真实路径的「随机配速」按钮（用户："不是 6:00 这种太假的，而是那种 6:11 这种"）──
 
-const windowOf = (input: Parameters<typeof runPaceWindow>[0]): RunPaceWindow => runPaceWindow(input, input.requiredKm)
-
-/** 无任何约束的窗口（任务没下发速度/时长） */
-const FREE_WINDOW: RunPaceWindow = {
-  lo: 0,
-  hi: Infinity,
-  speedLo: 0,
-  speedHi: Infinity,
-  timeLo: 0,
-  timeHi: Infinity,
-  hasSpeedWindow: false,
-  hasTimeWindow: false,
-  conflict: false,
-}
-
-test('🔴 randomRealPathPace：结果**不是整分钟**（整分钟看起来假）', () => {
-  for (let i = 0; i < 50; i++) {
-    const pace = randomRealPathPace({ gear: 'mid', window: FREE_WINDOW, basePaceSecPerKm: 360, targetKm: 3.2, rng: () => i / 50 })
-    assert.notEqual(pace % 60, 0, `第 ${i} 次随机出了整分钟配速 ${pace}`)
-  }
-})
-
-test('randomRealPathPace：落在**所选档位的段内**（以分界点为中心、区间 ÷ 4 为半径）', () => {
-  const win = windowOf({ requiredKm: 3.2, minSpeedKmh: 3, maxSpeedKmh: 15, minMinutes: 10, maxMinutes: 25 })
-  const gears = paceGearPoints(win)!
-  for (const g of gears) {
-    const seen: number[] = []
-    for (let i = 0; i < 60; i++) {
-      const pace = randomRealPathPace({ gear: g.key, window: win, targetKm: 3.2, rng: () => i / 60 })
-      assert.ok(pace >= Math.floor(g.lo) && pace <= Math.ceil(g.hi), `${g.key} 抽出 ${pace} 越出档内范围 ${g.lo}~${g.hi}`)
-      seen.push(pace)
-    }
-    assert.ok(new Set(seen).size >= 8, `${g.key} 档 60 次只抽出 ${new Set(seen).size} 种配速，随机性不足`)
-    /** 中心值本身不是唯一解（否则又变成"固定值"） */
-    assert.ok(seen.some((x) => x !== g.paceSecPerKm), `${g.key} 档抽来抽去都是中心值 ${g.paceSecPerKm}`)
-  }
-  /** 三档互不相同：最高速档整体快于低速档 */
-  assert.ok(gears[0]!.paceSecPerKm < gears[1]!.paceSecPerKm && gears[1]!.paceSecPerKm < gears[2]!.paceSecPerKm)
-})
-
-test('randomRealPathPace：可复现（注入 rng）且通常有变化', () => {
-  const a = randomRealPathPace({ gear: 'mid', window: FREE_WINDOW, basePaceSecPerKm: 360, targetKm: 3.2, rng: () => 0.5 })
-  const b = randomRealPathPace({ gear: 'mid', window: FREE_WINDOW, basePaceSecPerKm: 360, targetKm: 3.2, rng: () => 0.5 })
-  assert.equal(a, b, '同一 rng 必须同一个结果')
-  const set = new Set<number>()
-  for (let i = 0; i < 30; i++) {
-    set.add(randomRealPathPace({ gear: 'mid', window: FREE_WINDOW, basePaceSecPerKm: 360, targetKm: 3.2, rng: () => i / 30 }))
-  }
-  assert.ok(set.size >= 10, `30 个 rng 只产生 ${set.size} 种配速，多样性不足`)
-})
-
-test('randomRealPathPace：区间不可用时退回基线口径，仍不越界', () => {
-  // 研途健行式窄窗：514~875，而默认策略 6'00"=360 远在快侧之外
-  const win = windowOf({ requiredKm: 2.4, minSpeedKmh: 4, maxSpeedKmh: 7, minMinutes: 20, maxMinutes: 35 })
-  for (let i = 0; i < 50; i++) {
-    const pace = randomRealPathPace({ gear: 'slow', window: win, basePaceSecPerKm: 360, targetKm: 2.4, rng: () => i / 50 })
-    assert.ok(pace >= Math.floor(win.lo) && pace <= Math.ceil(win.hi), `配速 ${pace} 越出 [${win.lo}, ${win.hi}]`)
-  }
-})

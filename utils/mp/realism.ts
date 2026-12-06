@@ -27,14 +27,18 @@ export interface RunPlanInput {
   minMinutes?: number | string
   maxMinutes?: number | string
   /**
-   * 🆕 2026-11-24（用户口径）：**配速档位**（区间四等分后的三个分界点之一，
-   * 见 `PACE_GEARS`）。模拟路径也按它**在段内随机**；不传按「中速」。
+   * 🔄 2026-12-06（用户口径「滑杆」）：**本次要用的精确配速**（秒/公里）。
+   *
+   * 用户拖到哪就是哪 —— 传了它就**不再采样**，只做区间夹紧。界面的滑杆值经
+   * `pacePick.ts` 的 `clampPaceToBounds` 归一化后传进来，与"记下来的数"同源。
+   */
+  paceSecPerKm?: number
+  /**
+   * 🔻 2026-12-06 起**退居兜底**：只有不传 `paceSecPerKm` 时才会按档位采样
+   * （保留它是为了单测与旧调用方仍可复现"四等分档位"那套口径）。
    */
   gear?: PaceGearKey
-  /**
-   * 用户想要的配速基线（秒/公里，如 360 = 6'00"）。
-   * ⚠️ 现在只在**没有可用区间**（任务两个窗都没下发）时兜底；正常任务按 `gear` 采样。
-   */
+  /** 没有档位、也没有精确值时的基线配速（秒/公里，如 360 = 6'00"） */
   basePaceSecPerKm?: number
   /** 随机种子（不传则用时间派生） */
   seed?: number
@@ -372,34 +376,6 @@ export function previewPlannedKm(requiredKm: number): number {
   return Number((required * (1 + PLANNED_KM_OVERSHOOT_MID)).toFixed(2))
 }
 
-/**
- * 🆕 2026-11-18（用户）：**真实路径的「随机配速」按钮**的唯一来源。
- * 🔄 2026-11-24（用户口径改版）：不再是"基线 ±3%"，而是**在所选档位的段内均匀随机**
- *    （`sampleGearPace`：以该分界点为中心、区间 ÷ 4 为半径，夹回窗口，避开整分钟）。
- *
- * 用户原话：「选择相对应的速度后，用户点击随机配速（仅真实路径），则以其选择的分割点为中心，
- * 五均分为半径，随机进行抽取」—— 2026-11-24 当天更正为**四等分**（三个分界点：最高速/中速/低速）。
- *
- * ⚠️ 真实路径还有"归档用时优先"这一层：有归档用时 ⇒ 结算默认用归档（`resolveRealPathPace`），
- *    只有点了这个按钮才会用随机值覆盖它（`run.realPathPaceSeconds`）。
- */
-export function randomRealPathPace(input: {
-  /** 当前选中的档位 */
-  gear: PaceGearKey
-  window: RunPaceWindow
-  /** 只在"没有可用区间"时兜底 */
-  basePaceSecPerKm?: number
-  targetKm?: number
-  rng?: () => number
-}): number {
-  return sampleGearPace({
-    gear: input.gear,
-    window: input.window,
-    basePaceSecPerKm: input.basePaceSecPerKm,
-    targetKm: input.targetKm,
-    rng: input.rng ?? Math.random,
-  })
-}
 
 /**
  * 🆕 2026-11-24：**"这次按时长窗生成"要不要提醒一句"**（纯函数，界面直接用）。
@@ -440,16 +416,23 @@ export function planRealisticRun(input: RunPlanInput): RunPlan {
   // 2) 任务的**配速允许区间**（唯一来源；界面显示与这里算的是同一个函数）
   const window = runPaceWindow(input, targetKm)
 
-  // 3) 在**所选档位段内**采样配速（2026-11-24 用户口径：四等分档位 + 段内随机）
-  //    ⚠️ 没有可用区间时才退回旧口径（`sampleGearPace` 内部处理）
+  /**
+   * 3) 定本次配速。
+   *    🔄 2026-12-06（用户口径）：**滑杆值就是最终值**，不再在结算时抽签 ——
+   *       用户拖到 `5'23"`，这一笔就按 `5'23"` 跑（`paceSecPerKm` 由界面传进来）。
+   *    只有没传精确值（旧调用方 / 单测）时，才按档位段内采样（`sampleGearPace`）。
+   */
+  const explicitPace = Number(input.paceSecPerKm)
   let pace = Math.round(
-    sampleGearPace({
-      gear: input.gear ?? 'mid',
-      window,
-      basePaceSecPerKm: input.basePaceSecPerKm,
-      targetKm,
-      rng,
-    }),
+    Number.isFinite(explicitPace) && explicitPace > 0
+      ? explicitPace
+      : sampleGearPace({
+          gear: input.gear ?? 'mid',
+          window,
+          basePaceSecPerKm: input.basePaceSecPerKm,
+          targetKm,
+          rng,
+        }),
   )
   /**
    * 4) 兜底夹紧（等价于原来的 `clamp(lo, hi)`，但正常路径下**根本不会触发** —— 采样本来就在区间内）。

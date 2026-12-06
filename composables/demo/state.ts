@@ -23,13 +23,15 @@
  */
 import type { MpRunLine, MpScoreDetailRequest, MpScoreRequest, MpSunrunTask } from '~/src/mp/types'
 import type { LatLng } from '~/utils/mp/routeSimilarity'
-import type { PaceGearKey, RunPlan } from '~/utils/mp/realism'
+import type { RunPlan } from '~/utils/mp/realism'
 // 🆕 2026-11-03（1.3.6 需求②）：换圈图的控制点类型（判据与求值都在纯模块 `utils/mp/laneProfile.ts`）
 import type { LanePoint } from '~/utils/mp/laneProfile'
 import type { TaskCheckResult } from '~/utils/mp/taskRules'
 // 🆕 2026-11-27（用户口径）：真实路径的**首尾修剪计划**（判据/随机都在纯模块里，这里只带类型）
 import type { RealPathGeometryPlan } from '~/utils/mp/realPath'
 import { FREE_RUN_KM_DEFAULT, FREE_RUN_KM_KEY, clampFreeRunKm, parseStoredFreeRunKm } from '~/utils/mp/freeRun'
+// 🆕 2026-12-06（用户口径「配速换成滑杆 + 记住上次几分配」）：记忆值的读写与归一化都在纯模块里
+import { PACE_MEMORY_KEY, parseStoredPaceMemoryOrNull } from '~/utils/mp/pacePick'
 // 🆕 2026-09-29（issue #13）：研途健行的"目标里程 / 圈数"与本机记忆（纯逻辑层，含唯一归一化入口）
 // ⚠️ 这里**故意不导入** `parseStoredYtuTargetKm`：它是"必须给个数"的变体，而 state 初始化要区分
 //    "没设过"（`null` ⇒ 用任务里程）⇒ 用下面那个 `parseStoredYtuTargetKmOrNull()`。
@@ -80,13 +82,12 @@ export interface DemoRunState {
   /** 目标配速（秒/公里）——真实感规划后的本次实际配速（非整分钟） */
   paceSecPerKm: number
   /**
-   * 🆕 2026-11-24（用户口径）：**配速档位** —— 配速区间四等分后的三个分界点之一
-   * （`最高速 0.25 / 中速 0.5 / 低速 0.75`，判据在 `utils/mp/realism.ts` 的 `PACE_GEARS`）。
+   * 🔄 2026-12-06（用户口径「配速换成滑杆」）：**配速档位已删除**。
    *
-   * 模拟路径：结算时在**这个档位段内**随机抽一个配速（`sampleGearPace`）；
-   * 真实路径：点「随机配速」时按它抽；没点则仍按「随机值 → 归档用时 → 档位值」取值。
+   * 旧口径（2026-11-24）：档位 = 区间四等分的三个分界点，结算时在所选档位段内随机抽。
+   * 新口径：`paceSecPerKm` **就是**用户在滑杆上拖到的那个值，结算照它算，不再抽签。
+   * 记忆（「上次几分配」）独立存放在 `paceMemorySec`，与本字段无关。
    */
-  paceGear: PaceGearKey
   /** 本次真实感规划（超跑里程 / 配速 / 预计时长） */
   plan: RunPlan | null
   /** 模拟倍速：1 / 10 / 60 / 600 */
@@ -194,9 +195,8 @@ export const createRunState = (): DemoRunState => ({
   runType: 0,
   lineId: '',
   targetKm: 0,
+  /** 默认 6'00"；进任务时由 `RunWorkspace` 的 `applyInitialPace()` 按记忆/区间重算 */
   paceSecPerKm: 360,
-  /** 默认「中速」（区间正中）；用户在下拉里选档位后写它 */
-  paceGear: 'mid',
   plan: null,
   speed: 60,
   elapsedS: 0,
@@ -382,6 +382,8 @@ export function useDemoState(hooks: DemoStateHooks) {
     paceCurveDepth.value = PACE_CURVE_DEPTH_DEFAULT
     speedJitter.value = SPEED_JITTER_DEFAULT
     speedRho.value = SPEED_RHO_DEFAULT
+    // 🆕 2026-12-06：配速记忆也一并清空（"把本机设置归零"就该连它一起归零）
+    setPaceMemory(null)
     hooks.resetRecords()
   }
 
@@ -495,6 +497,43 @@ export function useDemoState(hooks: DemoStateHooks) {
   }
 
   /**
+   * 🆕 2026-12-06（用户口径「配速换成滑杆」）：**上一次用户亲手拖到的配速**（秒/公里）。
+   *
+   * 与上面几个"只放跑步页、不落盘"的设置不同，这一条**必须跨会话记住** ——
+   * 用户口径就是"记 5 分配，下次进任务自动摆到 5'XX"。
+   *
+   * 三条口径：
+   *   ① 只在**用户拖动滑杆**时写（`setPaceMemory`）；用初始值跑完不写，
+   *      否则记忆会被每轮的随机初始值带着走（用户 2026-12-06 选定）；
+   *   ② 写的是**精确秒数**，"几分配"这个桶由 `pacePick.ts` 用 `floor(sec / 60)` 现算
+   *      —— 记忆里不存桶，避免两份数据各说各话；
+   *   ③ 落盘失败（配额满/隐私模式）只影响"下次开程序记不记得"，本次运行照旧 ⇒ 允许静默。
+   */
+  const paceMemorySec = useState<number | null>('mpPaceMemorySec', () => {
+    if (!import.meta.client) return null
+    try {
+      return parseStoredPaceMemoryOrNull(localStorage.getItem(PACE_MEMORY_KEY))
+    } catch {
+      /* localStorage 被禁用（隐私模式）：当作"没记过"，不必打扰用户 */
+      return null
+    }
+  })
+
+  /** 记下用户这次拖到的配速（`null` = 清空记忆）；返回归一化后的值 */
+  const setPaceMemory = (raw: unknown): number | null => {
+    const sec = parseStoredPaceMemoryOrNull(raw)
+    paceMemorySec.value = sec
+    if (!import.meta.client) return sec
+    try {
+      if (sec === null) localStorage.removeItem(PACE_MEMORY_KEY)
+      else localStorage.setItem(PACE_MEMORY_KEY, String(sec))
+    } catch {
+      /* 配额满/隐私模式：内存里已生效，只是"下次开程序"记不住 —— 尽力而为，可静默 */
+    }
+    return sec
+  }
+
+  /**
    * 🆕 2026-11-30（用户口径「配速曲线 + 两个滑杆」）：跑步页的**配速曲线形状与随机抖动参数**。
    *
    * 四个状态（与 GPS 抖动度同一套"只放跑步页、不落盘"的做法）：
@@ -563,6 +602,9 @@ export function useDemoState(hooks: DemoStateHooks) {
     setSpeedJitter,
     speedRho,
     setSpeedRho,
+    // 🆕 2026-12-06：配速记忆（跨会话；只有用户拖动滑杆时才写）
+    paceMemorySec,
+    setPaceMemory,
     enableDemo,
     disableDemo,
     clearLocalData,
