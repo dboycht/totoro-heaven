@@ -2,6 +2,10 @@
  * 【真实链路·写侧】`useMpRealSubmit()` —— 真实提交（`getRunBegin` → 真实等待 → `sunRunExercises`
  * → `sunRunExercisesDetail`）+ 读回判定（`getSunrunArch`，只读）+ 停止等待。
  *
+ * 🔧 2026-12-07（HANDOVER §2.2 #11）：除门禁外的**每一步都在服务端作业里执行**
+ * （`server/utils/runSubmitJob.ts`）；本文件只负责：过门禁 → 把建场次请求与报文上下文交给作业
+ * （`POST /api/local/run/submit/start`）→ 轮询服务端进度 → 按结论写回界面/本机记录。
+ *
  * 安全设计（来自 2026-09-14 实测那笔"判有效"的成功经验）：
  *   1. **真实等待**：`getRunBegin` 之后**真等够报备时长**再提交，
  *      保证 `endTime - startTime` 与服务器观测到的真实间隔一致（避免"秒级完成 3.2km"的破绽）；
@@ -27,7 +31,6 @@ import { freeRouteGeometryChoice } from '~/utils/mp/trackLibrary'
 // 🔴 2026-09-23（pre3 实测事故）：提交前的**上下文校验**收口到纯函数（任务号兜底链 / 自由路线任务必须放行）
 import { evaluateSubmitContext } from '~/utils/mp/submitContext'
 import { TOKEN_EXPIRED_HINT } from '~/utils/mp/tokenScan'
-import { looksLikeTokenExpired } from '~/src/mp/envelope'
 import { logError, logEvent, logInfo, logWarn } from '../useEventLog'
 // 🆕 2026-09-23（用户要求 2️⃣）：被本地门禁/上下文检查拦下的提交要**显式上报**（诊断包里"明写的事实"）
 // 🆕 2026-09-23（pre3 要求 3️⃣）：**放宽放行**（本该拦住但只警告）也要逐条上报，便于从包里看出"这笔是在放宽状态下提交的"
@@ -136,8 +139,8 @@ export function useMpRealSubmit() {
      * 于是第一次的等待 Promise **永不 resolve**（既不发提交、也不报错，`phase` 卡死）。
      *
      * 🔴 2026-09-20 修：原判据只有 `waiting|submitting`，**漏了 `'begin'`** ——
-     * `phase='begin'` 时正在 await `getRunBegin`（最长 15 s），这段时间里第二次调用能穿过互斥
-     * ⇒ **服务端被建出两个场次**，且第二次的 `stopWait()` 会清掉第一次的计时器 ⇒ 第一次永久卡住。
+     * `phase='begin'` 时正在 await 启动作业端点（🔧 2026-12-07 起它**内含** `getRunBegin`，最长约 30 s），
+     * 这段时间里第二次调用能穿过互斥 ⇒ **服务端被建出两个场次**。
      * 判据：**互斥的相集合必须等于"函数在途"的真实相集合**（begin/waiting/submitting 三态都算在途）。
      */
     if (phase.value === 'begin' || phase.value === 'waiting' || phase.value === 'submitting') {
@@ -278,99 +281,52 @@ export function useMpRealSubmit() {
     }
     pushProgress('ok', SUBMIT_PROGRESS.gatePassed())
 
-    const options = { token, baseUrl: session.value?.baseUrl }
-
-    // ① 开跑：getRunBegin（写）。自由跑照厂商口径传 runType=1 且 paperId/lineId 为空串；
-    //    **服务端未下发线路的任务**：paperId 用任务号兜底、lineId 为空串（本机跑道 id 不是服务端线路，绝不进报文）。
-    phase.value = 'begin'
-    phaseMessage.value = '正在创建跑步会话（getRunBegin）…'
-    pushProgress('step', SUBMIT_PROGRESS.begin(input.line?.pointName ?? '', freeRun ? '自由跑' : '阳光跑'))
-    const begin = await MpApiWrapper.getRunBegin(buildRunBeginRequest({ line: input.line, paperId, runType }), options)
-    const scantronId = (begin.data as { scantronId?: string } | undefined)?.scantronId
-    if (!begin.ok || !scantronId) {
-      phase.value = 'error'
-      pushProgress('error', SUBMIT_PROGRESS.beginFail(begin.message))
-      /**
-       * ⚠️ 2026-09-21 实测（自由跑真提交一笔）：厂商对自由跑回
-       * `status:"01" code:"1" msg:"暂无自由跑任务,请选择阳光跑!"` —— 这是**服务端按学校/账号的资格判定**
-       * （已核对厂商小程序源码：自由跑就是 `runType:1` + `paperId/lineId` 空串，**并不去取什么"自由跑任务"**，
-       *  与我们的报文逐字一致）⇒ **不是本机问题，也没有 paperId 可以补**。
-       * 判据：**"服务器明确说没开通"这类回复要单独翻译成人话**，别让用户以为是自己的操作或本程序的 bug。
-       */
-      const noFreeRunTask = freeRun && isFreeRunUnsupportedMessage(begin.message)
-      // 🆕 2026-09-21（E）：记住"该校未开通自由跑"，下次开跑前就把真实提交入口标灰（可手动清除再试）
-      if (noFreeRunTask) markFreeRunUnsupported()
-      /**
-       * 🆕 2026-10-07（用户要求）：**"今日该任务次数已达上限"要单独翻译 + 记住今天**。
-       * 实测（用户当天第二次提交）：厂商在 `getRunBegin` 就回 `status:"01" code:"1" msg:"该任务次数今日已达上限!"`。
-       * 这是**服务端按"任务 + 当天"的配额**（不是本机操作错、不是报文格式问题、也没有参数可补），
-       * 而旧界面只会把它显示成一句 `开跑失败：…` ⇒ 用户以为是自己或程序出了问题。
-       */
-      const quotaReached = !freeRun && isDailyQuotaReachedMessage(begin.message)
-      // 只有"有任务号"时才记标记：没有任务号就记的话，会把"别的任务"也一起标灰（宁可少挡，不可乱挡）
-      if (quotaReached && paperId) markDailyQuotaReached(begin.message, paperId)
-      // 若失败原因是 token 过期 → 给"退出登录并重新登录小程序"的可操作提示
-      phaseMessage.value = looksLikeTokenExpired(begin.raw)
-        ? TOKEN_EXPIRED_HINT
-        : quotaReached
-          ? dailyQuotaNotice(begin.message)
-          : noFreeRunTask
-            ? `你所在学校/账号暂无「自由跑任务」——厂商服务端拒绝开跑（原话：${begin.message}）。` +
-              `自由跑目前只能用于本地模拟与预览，真实提交需要学校开通；阳光跑不受影响。`
-            : `开跑失败：${begin.message}`
-      if (noFreeRunTask) {
-        pushProgress(
-          'warn',
-          '② 说明：服务端未给该校/该账号开通「自由跑任务」⇒ 自由跑无法真实提交（与报文格式、本机操作无关）；阳光跑可正常提交',
-        )
-      }
-      if (quotaReached) pushProgress('warn', dailyQuotaProgressNote(begin.message))
-      logError('submit', '开跑失败（getRunBegin）', {
-        message: begin.message,
-        // 日志里如实区分三种情形（自由跑 / 本任务未下发线路 / 有线路）
-        lineId: input.line?.pointId ?? (freeRun ? '(自由跑)' : '(本任务未下发线路)'),
-        paperId,
-        ...(noFreeRunTask ? { note: '服务端未开通自由跑任务（2026-09-21 实测）' } : {}),
-        ...(quotaReached ? { note: '服务端说今日该任务次数已达上限（每日配额，非本机问题；2026-10-07 实测）' } : {}),
-      })
-      return null
-    }
-    const startedAt = Date.now()
-    pushProgress('ok', SUBMIT_PROGRESS.beginOk(scantronId))
-    logInfo('submit', '开跑会话已创建', {
-      scantronId,
-      runType,
-      lineId: input.line?.pointId ?? (freeRun ? '(自由跑)' : '(本任务未下发线路)'),
-      lineName: input.line?.pointName ?? '',
-      paperId,
-      km: Number(input.km.toFixed(2)),
-      fitDegree: input.fitDegree,
-      points: input.points.length,
-    })
+    /**
+     * ① 建场次（`getRunBegin`，写）—— 🔧 2026-12-07：**由服务端作业在同一个进程里发出**。
+     *    浏览器只用唯一构造器 `buildRunBeginRequest` 算出请求体（逐字口径不变），与报文上下文一起交给
+     *    `POST /api/local/run/submit/start`；场次号由那个端点回传。
+     *
+     * 为什么搬走（这就是本轮要堵的缝）：原先它在本页发，到"启动作业"之间隔着几百毫秒~几秒；
+     * 这段窗口被杀就留下一个"开了没跑"的空场次，而场次号只在内存里、续跑也救不回。
+     * 现在"建场次 → 落盘 → 等待"在服务端**同一次调用**里完成。
+     *
+     * 自由跑照厂商口径传 runType=1 且 paperId/lineId 为空串；**服务端未下发线路的任务**：
+     * paperId 用任务号兜底、lineId 为空串（本机跑道 id 不是服务端线路，绝不进报文）。
+     */
 
     /**
      * ②③④⑤ **交给服务端提交作业**（防 kill）—— 2026-10-07 用户明确要求：
      * "就最终的提交那个地方（就是得等待几十分钟的）这个需要重构"、
      * "下次你运行的时候在那个终端也显示进度，前端只是展示，不作为一种步进的过程"。
      *
-     * ⇒ 那段"真实等待 + 成绩 + 轨迹明细 + 读判定"全部搬到 Node 进程（`server/utils/runSubmitJob.ts`）：
+     * ⇒ 那段"建场次 + 真实等待 + 成绩 + 轨迹明细 + 读判定"全部搬到 Node 进程（`server/utils/runSubmitJob.ts`）：
      *   · 浏览器被冻结/关闭**不影响**它跑完（旧实现断在中间 ⇒ 云端成绩有效却没轨迹，见 `ERROR.md` E71）；
      *   · 服务端计时器**不被浏览器节流**（旧实现实测晚了约 12 分钟）；
      *   · 进度**同时打在服务端终端与当天日志**，并供本函数轮询展示。
-     * 本函数只剩：**启动作业 + 轮询 + 按结果写回界面状态**（不再推进任何一步）。
+     * 本函数只剩：**交出建场次请求 + 启动作业 + 轮询 + 按结果写回界面状态**（不再推进任何一步）。
+     *
+     * 🔧 2026-12-07（HANDOVER §2.2 #11）：建场次也搬进来了 —— 原先"浏览器建场次 → 再启动作业"之间
+     * 隔着一次往返，那段被 kill 就留下**空场次**且场次号只在内存里（进程级续跑也救不回）。
+     * 现在 `/api/local/run/submit/start` 先发出 `getRunBegin`、拿到场次号**落盘**后才返回
+     * ⇒ 只要这个请求回来了，场次号就一定在服务端磁盘上（残余窗口只剩"上游回话 → 落盘"这几毫秒）。
      */
     const planned = Math.max(1, Math.round(input.plannedSeconds))
     const tokenNow = session.value?.token
     const profileNow = profile.value
     if (!tokenNow || !profileNow) {
-      pushProgress('error', '会话/档案缺失 → 本次提交中止（未发送成绩）')
+      pushProgress('error', '会话/档案缺失 → 本次提交中止（未发出建场次请求）')
       phase.value = 'error'
       phaseMessage.value =
-        '缺少会话或档案（可能点了「退出登录」或「清空本机数据」）——本次提交已中止，未发送成绩。请重新读取真实数据后再试。'
-      logWarn('submit', '启动服务端作业前上下文丢失，提交中止', { scantronId })
+        '缺少会话或档案（可能点了「退出登录」或「清空本机数据」）——本次提交已中止，未发出任何写请求。请重新读取真实数据后再试。'
+      logWarn('submit', '准备启动作业前上下文丢失，提交中止（未建场次）')
       return null
     }
-    const submittedAt = Date.now()
+    /**
+     * 报文上下文的**原件**：作业用同一套唯一构造器（`buildScoreRequest` / `buildScoreDetailRequest`）造报文。
+     * ⚠️ 这里的 `startMs/endMs` 是**本地占位**（0）：真正进报文的时间戳由服务端在发出的那一刻算，
+     *    否则 `endTime` 会停在"等待开始"的时刻、白白少掉整个等待时长；这两个字段只服务下面
+     *    `out.scoreRequestMasked` 那份报文预览，建完场次后立刻改写成真实时刻。
+     */
     const context = {
       snCode: profileNow.snCode,
       schoolCode: profileNow.schoolCode,
@@ -383,29 +339,30 @@ export function useMpRealSubmit() {
       fitDegree: input.fitDegree,
       points: toSubmitPoints(input.points),
       token: tokenNow,
-      scantronId,
-      /**
-       * ⚠️ 这两个时间戳**只是本地占位**（用于 `out.scoreRequestMasked` 那份报文预览）：
-       * 真正进报文的时间戳由**服务端作业在发出的那一刻**算（`startMs` = 作业开始、`endMs` = 发出前），
-       * 否则 `endTime` 会停在"等待开始"的时刻、白白少掉整个等待时长。
-       */
-      startMs: startedAt,
-      endMs: submittedAt,
+      scantronId: '',
+      startMs: 0,
+      endMs: 0,
       /**
        * 🆕 2026-11-30（issue #21）：设备画像 id 随报文上下文走 ——
        * 服务端作业是**独立运行时**，读不到浏览器的选择，必须显式带过去。
        */
       deviceProfileId: deviceProfileId.value,
     }
-    phase.value = 'waiting'
-    remainingSeconds.value = planned
-    phaseMessage.value = `已交给服务端执行：需真实等待 ${Math.ceil(planned / 60)} 分钟（进度同时打在服务端终端）`
+    /**
+     * ⚠️ 建场次请求必须由**唯一构造器** `buildRunBeginRequest` 产出（口径与改造前浏览器直接发时逐字一致）；
+     * 作业只负责"原样发出"，**不在服务端重新拼**。自由跑：runType=1 且 paperId/lineId 为空串；
+     * 服务端未下发线路的任务：paperId 用任务号兜底、lineId 为空串（本机跑道 id 不是服务端线路，绝不进报文）。
+     */
+    const beginRequest = buildRunBeginRequest({ line: input.line, paperId, runType, deviceProfileId: deviceProfileId.value })
+    phase.value = 'begin'
+    phaseMessage.value = '正在创建跑步会话（getRunBegin，服务端发出）…'
+    pushProgress('step', SUBMIT_PROGRESS.begin(input.line?.pointName ?? '', freeRun ? '自由跑' : '阳光跑'))
     stopWait()
     const started = await startServerSubmitJob({
       token: tokenNow,
       baseUrl: session.value?.baseUrl,
       plannedSeconds: planned,
-      scantronId,
+      beginRequest,
       context: {
         snCode: context.snCode,
         schoolCode: context.schoolCode,
@@ -427,12 +384,102 @@ export function useMpRealSubmit() {
       },
     })
     if (!started.ok) {
-      pushProgress('error', `无法启动服务端提交作业：${started.message}`)
+      /**
+       * ⚠️ 建场次失败 = **没进等待、没发成绩**（与改造前"浏览器里 `getRunBegin` 失败"同一后果）。
+       * 归类**留在前端**：那是"给人看的文案"，服务端只负责回原话 + 两个特征（token 过期 / 超时）。
+       */
+      const beginFailure = started.beginFailure
+      if (!beginFailure) {
+        pushProgress('error', `无法启动服务端提交作业：${started.message}`)
+        phase.value = 'error'
+        phaseMessage.value = `无法启动服务端提交作业：${started.message}（未发送成绩）`
+        logError('submit', '启动服务端提交作业失败', { message: started.message })
+        return null
+      }
+      const message = beginFailure.message
+      const timedOut = beginFailure.timedOut
+      pushProgress('error', SUBMIT_PROGRESS.beginFail(message))
+      /**
+       * ⚠️ 2026-09-21 实测（自由跑真提交一笔）：厂商对自由跑回
+       * `status:"01" code:"1" msg:"暂无自由跑任务,请选择阳光跑!"` —— 这是**服务端按学校/账号的资格判定**
+       * （已核对厂商小程序源码：自由跑就是 `runType:1` + `paperId/lineId` 空串，**并不去取什么"自由跑任务"**，
+       *  与我们的报文逐字一致）⇒ **不是本机问题，也没有 paperId 可以补**。
+       * 判据：**"服务器明确说没开通"这类回复要单独翻译成人话**，别让用户以为是自己的操作或本程序的 bug。
+       */
+      const noFreeRunTask = freeRun && isFreeRunUnsupportedMessage(message)
+      // 🆕 2026-09-21（E）：记住"该校未开通自由跑"，下次开跑前就把真实提交入口标灰（可手动清除再试）
+      if (noFreeRunTask) markFreeRunUnsupported()
+      /**
+       * 🆕 2026-10-07（用户要求）：**"今日该任务次数已达上限"要单独翻译 + 记住今天**。
+       * 实测（用户当天第二次提交）：厂商在 `getRunBegin` 就回 `status:"01" code:"1" msg:"该任务次数今日已达上限!"`。
+       * 这是**服务端按"任务 + 当天"的配额**（不是本机操作错、不是报文格式问题、也没有参数可补），
+       * 而旧界面只会把它显示成一句 `开跑失败：…` ⇒ 用户以为是自己或程序出了问题。
+       */
+      const quotaReached = !freeRun && isDailyQuotaReachedMessage(message)
+      // 只有"有任务号"时才记标记：没有任务号就记的话，会把"别的任务"也一起标灰（宁可少挡，不可乱挡）
+      if (quotaReached && paperId) markDailyQuotaReached(message, paperId)
+      /**
+       * ⚠️ 超时是"结果未知"：上游**可能已经建了场次**而我们没拿到号 ⇒ 如实说、**不重试**
+       * （再点一次可能建出第二个场次）。这句提示正是"超时 ≠ 失败"纪律在这条链上的落点。
+       */
       phase.value = 'error'
-      phaseMessage.value = `无法启动服务端提交作业：${started.message}（未发送成绩）`
-      logError('submit', '启动服务端提交作业失败', { scantronId, message: started.message })
+      phaseMessage.value = timedOut
+        ? '建场次请求超时（结果未知）：上游可能已经建了场次、只是没把场次号给我们 —— 不要马上再点一次（可能建出第二个场次），稍后到「成绩记录」页看看有没有这条。'
+        : beginFailure.tokenExpired
+          ? TOKEN_EXPIRED_HINT
+          : quotaReached
+            ? dailyQuotaNotice(message)
+            : noFreeRunTask
+              ? `你所在学校/账号暂无「自由跑任务」——厂商服务端拒绝开跑（原话：${message}）。` +
+                `自由跑目前只能用于本地模拟与预览，真实提交需要学校开通；阳光跑不受影响。`
+              : `开跑失败：${message}`
+      if (noFreeRunTask) {
+        pushProgress(
+          'warn',
+          '② 说明：服务端未给该校/该账号开通「自由跑任务」⇒ 自由跑无法真实提交（与报文格式、本机操作无关）；阳光跑可正常提交',
+        )
+      }
+      if (quotaReached) pushProgress('warn', dailyQuotaProgressNote(message))
+      logError('submit', '开跑失败（getRunBegin，服务端发出）', {
+        message,
+        timedOut,
+        tokenExpired: beginFailure.tokenExpired,
+        // 日志里如实区分三种情形（自由跑 / 本任务未下发线路 / 有线路）
+        lineId: input.line?.pointId ?? (freeRun ? '(自由跑)' : '(本任务未下发线路)'),
+        paperId,
+        ...(noFreeRunTask ? { note: '服务端未开通自由跑任务（2026-09-21 实测）' } : {}),
+        ...(quotaReached ? { note: '服务端说今日该任务次数已达上限（每日配额，非本机问题；2026-10-07 实测）' } : {}),
+      })
       return null
     }
+    /**
+     * 场次号 / 开跑时刻**由服务端作业回传**（它刚建完就落了盘）；不再由浏览器自己生成。
+     * ⚠️ 这两个值随后进了 `pendingResume`（浏览器 localStorage）与 `out`（界面/记录页认领），
+     * 所以"刷新/重启后继续提交"能对着同一笔，而不是新建一次。
+     */
+    const scantronId = started.scantronId ?? ''
+    const startedAt = started.startedAt ?? Date.now()
+    if (!scantronId) {
+      pushProgress('error', '服务端作业已受理但没回传场次号（响应形状变了？）——请查看服务端终端与当天日志')
+      phase.value = 'error'
+      phaseMessage.value = '服务端作业已受理但没回传场次号，界面无法跟踪这一笔；请查看服务端终端与当天日志。'
+      logError('submit', '服务端作业已受理但缺场次号', { jobId: started.id })
+      return null
+    }
+    context.scantronId = scantronId
+    context.startMs = startedAt
+    context.endMs = startedAt
+    logInfo('submit', '开跑会话已创建（服务端作业发出 getRunBegin）', {
+      jobId: started.id,
+      scantronId,
+      runType,
+      lineId: input.line?.pointId ?? (freeRun ? '(自由跑)' : '(本任务未下发线路)'),
+      lineName: input.line?.pointName ?? '',
+      paperId,
+      km: Number(input.km.toFixed(2)),
+      fitDegree: input.fitDegree,
+      points: input.points.length,
+    })
     logInfo('submit', '已启动服务端提交作业（等待与两次写都在服务端）', { jobId: started.id, scantronId, planned })
     /**
      * 🆕 2026-10-08（进程级续跑，用户要求）：作业已受理 ⇒ 记下**浏览器侧**要补交的那几样，
@@ -452,6 +499,9 @@ export function useMpRealSubmit() {
       linePointList: Array.isArray(input.line?.pointList) ? input.line.pointList : [],
       at: Date.now(),
     })
+    phase.value = 'waiting'
+    remainingSeconds.value = planned
+    phaseMessage.value = `已交给服务端执行：需真实等待 ${Math.ceil(planned / 60)} 分钟（进度同时打在服务端终端）`
     const job = await pollServerSubmitJob(started.id)
     const outcome = (job.result?.scoreOutcome ?? 'failed') as WriteOutcome
     const scoreOk = Boolean(job.result?.scoreOk)
@@ -659,12 +709,15 @@ export function useMpRealSubmit() {
   interface ServerSubmitJobView {
     id: string
     active: boolean
-    phase: 'idle' | 'waiting' | 'scoring' | 'detail' | 'verdict' | 'done' | 'error' | 'suspended' | 'aborted' | 'discarded'
+    phase: 'idle' | 'begin' | 'waiting' | 'scoring' | 'detail' | 'verdict' | 'done' | 'error' | 'suspended' | 'aborted' | 'discarded'
     phaseMessage: string
     progress: { at: number; kind: 'step' | 'ok' | 'warn' | 'error'; text: string }[]
     remainingSeconds: number
+    /** 作业开始时刻（毫秒）；`phase === 'begin'` 时是 `0` —— 建完场次才定下来 */
     startedAt: number
     finishedAt: number
+    /** 🔧 2026-12-07：本笔的场次号（建场次完成前是空串）—— 与 `pendingResume` 对账用 */
+    scantronId: string
     /** 🆕 2026-10-08：`phase === 'suspended'` 时的非敏感摘要（渲染「继续提交」卡片用） */
     suspended?: SuspendedJobSummary | null
     result: {
@@ -674,16 +727,33 @@ export function useMpRealSubmit() {
       detailOk?: boolean
       detailMessage?: string
       tokenExpired?: boolean
+      /** 🔧 2026-12-07：卡在建场次（没进等待、没发成绩）⇒ 前端按原话归类成"配额/自由跑未开通/token 过期" */
+      beginFailed?: boolean
+      beginMessage?: string
       verdict?: Record<string, unknown> | null
       verdictMessage?: string
       scantronId: string
     } | null
   }
 
-  /** 把报文上下文交给服务端作业（本机端点，带"只允许本机"校验） */
-  const startServerSubmitJob = async (body: unknown): Promise<{ ok: boolean; message: string; id: string }> => {
+  /**
+   * `POST /api/local/run/submit/start` 的应答。
+   * 🔧 2026-12-07：端点现在**先建场次再返回**（最长约 30 s），所以应答里带 `scantronId/startedAt`；
+   * 失败若卡在建场次，带 `beginFailure`（原话 + token 过期 / 超时两个特征）——前端据此给同一套人话提示。
+   */
+  interface StartSubmitJobResult {
+    ok: boolean
+    message: string
+    id: string
+    scantronId?: string
+    startedAt?: number
+    beginFailure?: { message: string; tokenExpired: boolean; timedOut: boolean }
+  }
+
+  /** 把建场次请求 + 报文上下文交给服务端作业（本机端点，带"只允许本机"校验） */
+  const startServerSubmitJob = async (body: unknown): Promise<StartSubmitJobResult> => {
     try {
-      return await $fetch<{ ok: boolean; message: string; id: string }>('/api/local/run/submit/start', {
+      return await $fetch<StartSubmitJobResult>('/api/local/run/submit/start', {
         method: 'POST',
         body: body as Record<string, unknown>,
       })
@@ -904,7 +974,11 @@ export function useMpRealSubmit() {
     if (!job.active) return { attached: false }
 
     const payload = pendingResume.value
-    const scantronId = String(job.suspended?.scantronId || payload?.scantronId || '')
+    /**
+     * 🔧 2026-12-07：场次号**优先取服务端作业视图**（作业自己建场次 ⇒ 它才是权威），
+     * 再退到挂起摘要 / 浏览器载荷（老版本落盘的载荷、以及"浏览器先建场次"的旧纪元数据）。
+     */
+    const scantronId = String(job.scantronId || job.suspended?.scantronId || payload?.scantronId || '')
     if (!scantronId) logWarn('submit', '服务端有在途作业但本机拿不到场次号 ⇒ 只展示进度、不做写回', { phase: job.phase })
     logInfo('submit', '页面重开后接回在途作业（进度与倒计时照旧显示）', { scantronId, phase: job.phase })
     pushProgress('step', `已接回服务端的在途作业（${job.phaseMessage || job.phase}）——页面刷新不影响它继续跑`)

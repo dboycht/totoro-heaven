@@ -124,13 +124,23 @@ if (!realSubmit) {
      * `server/utils/runSubmitJob.ts`（用户口径："就是得等待几十分钟的那个需要重构"、
      * "前端只是展示，不作为一种步进的过程"）。所以这条守卫**拆成两半**，意图不变：
      *   · 顺序必须有人保证；
-     *   · **成绩只能有一个出口**（客户端不许再自己发）。
+     *   · **写请求只能有一个出口**（客户端不许再自己发）。
+     *
+     * 🔧 2026-12-07（HANDOVER §2.2 #11）：**建场次也搬进服务端作业**了 ——
+     * 客户端现在只到"启动作业"为止；`getRunBegin` 由 `startRunSubmitJob` 在服务端发出，
+     * 所以这里改成"门禁 → 启动作业"，并**明令禁止**客户端再自己发（否则又会开出一个空场次）。
      */
-    assertOrder('真实提交顺序（客户端：门禁 → getRunBegin → 启动作业）', body, [
+    assertOrder('真实提交顺序（客户端：门禁 → 启动作业）', body, [
       /evaluateRunGate\(|gate\b/,
-      /MpApiWrapper\.getRunBegin\(/,
+      /buildRunBeginRequest\(/,
       /startServerSubmitJob\(/,
     ])
+    if (/MpApiWrapper\.getRunBegin\(/.test(body)) {
+      failures.push(
+        `${realSubmit.rel}：客户端**不允许**再自己建场次（getRunBegin）—— 它的唯一出口是服务端作业` +
+          '（`/api/local/run/submit/start` → `startRunSubmitJob`）。留在浏览器就会重新打开"建了场次却没启动作业"那道缝。',
+      )
+    }
     if (/MpApiWrapper\.saveScores\(/.test(body)) {
       failures.push(
         `${realSubmit.rel}：客户端**不允许**再自己发成绩 —— 成绩的唯一出口是服务端作业` +
@@ -157,10 +167,39 @@ if (!runJob) {
   } else if (scoreAt > detailAt) {
     failures.push(`${RUN_JOB_FILE}：两次写**顺序反了** —— 必须先发成绩、再发轨迹明细（E33 的后果就是"成绩在、轨迹没上"）`)
   }
+  /**
+   * 🔧 2026-12-07（HANDOVER §2.2 #11）：**建场次 → 落盘 → 等待**的顺序也必须钉住。
+   * 判据：`getRunBegin` 必须在 `persistJob()` 之前发出，且整个建场次段在进入等待（`void runJob(`）之前；
+   * 否则"开了没跑"的场次又会出现（或者场次号没落盘 ⇒ 关掉进程就救不回）。
+   */
+  assertOrder('服务端建场次顺序（getRunBegin → 落盘 → 进入等待）', runJob.text, [
+    /state\.io\.post\(MP_ENDPOINTS\.runBegin\.path/,
+    /^\s{4}persistJob\(\)$/m,
+    /^\s*void runJob\(id, /m,
+  ])
   // 报文必须仍出自唯一构造器（不许在作业里手拼 18 字段）
   for (const must of [/buildScoreRequest\(/, /buildScoreDetailRequest\(/]) {
     if (!must.test(runJob.text)) failures.push(`${RUN_JOB_FILE}：没有用唯一构造器 ${must}（报文口径会分叉）`)
   }
+  // 建场次请求也一样：作业**原样发出**客户端用唯一构造器算好的那份，绝不在服务端另拼一套口径
+  if (/buildRunBeginRequest\(/.test(runJob.text)) {
+    failures.push(
+      `${RUN_JOB_FILE}：服务端不许自己拼建场次报文 —— 请求体必须由前端用唯一构造器 ` +
+        '`buildRunBeginRequest` 算好后经 `beginRequest` 传进来（否则两边口径会分叉）。',
+    )
+  }
+}
+
+// ---------- R2c（2026-12-07 新增，HANDOVER §2.2 #11）：建场次必须**在端点的这一次调用里**完成 ----------
+const START_API_FILE = 'server/api/local/run/submit/start.post.ts'
+const startApi = readFirstExisting([START_API_FILE])
+if (!startApi) {
+  failures.push(`找不到启动作业端点（${START_API_FILE}）—— 检查器需同步更新（check-wiring.mjs）`)
+} else if (!/await startRunSubmitJob\(/.test(startApi.text)) {
+  failures.push(
+    `${START_API_FILE}：必须 \`await startRunSubmitJob(...)\` —— 端点返回时场次必须**已建好、已落盘**；` +
+      '"先回 200、后台再建场次"等于把老缝挪了个位置（调用方拿到应答时场次号仍可能不在磁盘上）。',
+  )
 }
 
 // ---------- R3：E33 复发守卫 —— 真包没有的 3 个字段不得再出现 ----------

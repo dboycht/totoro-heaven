@@ -23,6 +23,11 @@
  *    ✅ 同轮还补了**中途叫停**（`abortRunSubmitJob`，只在"没发出任何写请求"的阶段允许）。
  * 3. 报文**不是这里构造的**：成绩 18 字段与明细 3 字段仍由 `utils/mp/submitPayload.ts` 的
  *    唯一构造器产出（客户端算好后传进来）⇒ **提交口径一字未变**，本文件只负责"按顺序发出去"。
+ * 4. 🔧 2026-12-07：**建场次（`getRunBegin`）也搬进来了**。原先它在浏览器里发，到"启动本作业"之间
+ *    隔着几百毫秒~几秒，那段窗口被杀就会留下一个空场次、且没有场次号可以救（`DEVELOPMENT.md` 的"已知缝"）。
+ *    现在 `POST /api/local/run/submit/start` 在**本进程**里先发 `getRunBegin` → 拿场次号 → 落盘 → 再等待；
+ *    页面从那之后关掉都不影响这批。残留窗口只剩"上游应答 → 写落盘文件"之间（同一进程内的毫秒级，
+ *    写盘失败也不拖垮本次提交）。
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -53,6 +58,8 @@ const PERSISTED_SUBMIT_PATH = join(RUNTIME_DIR, PERSISTED_SUBMIT_FILE)
 
 export type RunSubmitPhase =
   | 'idle'
+  /** 🔧 2026-12-07：正在建场次（`getRunBegin`，写）—— 建完才有场次号，这段时间**不许叫停** */
+  | 'begin'
   | 'waiting'
   | 'scoring'
   | 'detail'
@@ -73,8 +80,17 @@ export interface RunSubmitJobInput {
   baseUrl?: string
   /** 报备时长（秒）：真实等待这么久再提交（前端算好传进来） */
   plannedSeconds: number
-  /** `getRunBegin` 拿到的场次号（前端拿到后传进来） */
-  scantronId: string
+  /**
+   * 🔧 2026-12-07：`getRunBegin` 的**请求体**（前端用唯一构造器 `buildRunBeginRequest` 算好传进来，
+   * 作业原样发出 ⇒ 建场次口径与浏览器直接发时逐字一致）。
+   * ⚠️ 首发必须带；**续跑不带**（场次在第一轮就建过了，见下面的 `scantronId`）。
+   */
+  beginRequest?: unknown
+  /**
+   * 场次号。🔧 2026-12-07 起**首发不再由客户端给**：作业自己建场次拿到它。
+   * 只有**续跑**路径会带（从落盘作业里读回来），此时跳过建场次。
+   */
+  scantronId?: string
   /**
    * 报文上下文的**原件**（前端把 task/line/points 等原样传进来）——
    * ⭐ 报文由**本作业**用同一套唯一构造器（`buildScoreRequest` / `buildScoreDetailRequest`）构造，
@@ -112,6 +128,14 @@ export interface RunSubmitJobResult {
   detailMessage?: string
   /** 服务端回的"登录态失效"特征（前端据此给"重新登录小程序"的可操作提示） */
   tokenExpired?: boolean
+  /**
+   * 🔧 2026-12-07：**建场次就失败了**（没有进入等待，更没有发成绩）。
+   * 前端据此把「今日次数上限 / 自由跑未开通 / token 过期」翻译成人话 —— 与改造前在浏览器里
+   * 拿到 `getRunBegin` 失败时的那套提示**同口径**。
+   */
+  beginFailed?: boolean
+  /** 建场次失败的原话（服务端/网络给的） */
+  beginMessage?: string
   /** 读回的服务端判定（原样回传，前端照旧渲染） */
   verdict?: Record<string, unknown> | null
   verdictMessage?: string
@@ -126,8 +150,14 @@ export interface RunSubmitJobView {
   phaseMessage: string
   progress: SubmitProgressLine[]
   remainingSeconds: number
+  /** 作业开始时刻（毫秒）。`phase === 'begin'` 时是 `0` —— 建完场次才定下来 */
   startedAt: number
   finishedAt: number
+  /**
+   * 🔧 2026-12-07：本笔的场次号（**非敏感**；建场次完成前是空串）。
+   * 前端用它把"浏览器侧的续跑载荷"与这一笔对上（页面刷新后接回在途作业也用它）。
+   */
+  scantronId: string
   result: RunSubmitJobResult | null
   /**
    * 🆕 2026-10-08：`phase === 'suspended'` 时带上"这笔是什么"的**非敏感摘要**，
@@ -183,6 +213,7 @@ function freshState(): InternalState {
       remainingSeconds: 0,
       startedAt: 0,
       finishedAt: 0,
+      scantronId: '',
       result: null,
       suspended: null,
     },
@@ -282,6 +313,8 @@ function ensurePersistedJobLoaded(): void {
   state.view.phase = 'suspended'
   state.view.phaseMessage = '发现上次没跑完的提交：它会等你点「继续提交」才发（也可以点「作废」放弃它）'
   state.view.startedAt = job.startedAt
+  /** 🔧 2026-12-07：挂起作业的场次号也放进视图（页面刷新/重启后接回都要用它） */
+  state.view.scantronId = job.scantronId
   /**
    * ⚠️ **必须把上一次的痕迹清干净**（本轮探针抓到的真 bug）：
    * 从磁盘读回来的是**一笔新的待办**，而进程内存里可能还留着**上一轮**的
@@ -321,6 +354,18 @@ function dryRunIo(): RunSubmitIo {
   const scantronId = () => String(state.input?.scantronId ?? 'dryrun')
   return {
     async post(path) {
+      /**
+       * 🔧 2026-12-07：建场次现在由**作业自己**发 ⇒ 演练 IO 必须回一个顶层 `scantronId`，
+       * 否则演练一开始就停在 `begin` 阶段（`judgeMpResponse` 会判"负载为空"）。
+       */
+      if (path.includes('getRunBegin')) {
+        return {
+          http: 200,
+          json: { status: '00', code: '0', message: '（演练）场次已创建', scantronId: `sunrunIdDRYRUN${Date.now().toString().slice(-6)}` },
+          timedOut: false,
+          error: '',
+        }
+      }
       if (path.includes('sunRunExercisesDetail')) {
         return { http: 200, json: { status: '00', code: '0', message: '（演练）轨迹提交成功' }, timedOut: false, error: '' }
       }
@@ -388,11 +433,31 @@ export function proxyIo(origin: string, input: RunSubmitJobInput): RunSubmitIo {
 }
 
 /**
- * 启动一次提交作业。**立即返回**（前端拿到 id 后开始轮询）；真正的编排在后台跑。
+ * 启动结果（🔧 2026-12-07 起首发会**先在本进程建场次**，所以结果是异步的）：
+ * - `ok:true` ⇒ 场次已建、已落盘，等待/成绩/明细/判定继续在后台跑，前端轮询展示；
+ * - `ok:false` + `beginFailure` ⇒ **卡在建场次**（没进等待、没发成绩）；前端按与改造前同一套口径
+ *   把「今日次数上限 / 自由跑未开通 / token 过期」翻译成人话。
+ */
+export interface StartRunSubmitResult {
+  ok: boolean
+  message: string
+  id: string
+  /** `ok:true` 时的场次号（= 报文里的 `scantronId`，也是记录页认领的键） */
+  scantronId?: string
+  /** `ok:true` 时的开跑时刻（毫秒）= `getRunBegin` 应答那一刻；报文里的 `startTime` 用它 */
+  startedAt?: number
+  /** `ok:false` 且卡在建场次时：原话 + 两个特征（给前端归类用） */
+  beginFailure?: { message: string; tokenExpired: boolean; timedOut: boolean }
+}
+
+/**
+ * 启动一次提交作业：**先建场次（写），再进入等待**；返回时场次已建好、已落盘。
  * ⚠️ 同时只允许一次（在途时直接拒绝）—— 否则会出现两个场次/两笔成绩。
+ * ⚠️ 建场次这一段**必须留在本进程**：它一旦留在浏览器，"建了场次 → 启动作业"之间被杀就会留下
+ *    空场次且救不回（改造前的那道缝）。
  * @param origin 本机服务地址（按请求实际地址族拼，见 E59）—— 真实 IO 走它自己的代理
  */
-export function startRunSubmitJob(input: RunSubmitJobInput, origin: string): { ok: boolean; message: string; id: string } {
+export async function startRunSubmitJob(input: RunSubmitJobInput, origin: string): Promise<StartRunSubmitResult> {
   ensurePersistedJobLoaded()
   if (state.view.active) {
     /**
@@ -406,17 +471,79 @@ export function startRunSubmitJob(input: RunSubmitJobInput, origin: string): { o
     return { ok: false, message: `已有一次提交在途（阶段：${state.view.phase}）——请等它跑完再用${extra}`, id: state.view.id }
   }
   if (!input.token) return { ok: false, message: '缺少会话 token（请先在「工作台」取 token）', id: '' }
+  if (!input.beginRequest) {
+    return { ok: false, message: '缺少建场次请求（前端应先用 `buildRunBeginRequest` 算好再传进来）', id: '' }
+  }
   const id = `run-${Date.now().toString(36)}`
   state = freshState()
-  const startedAt = Date.now()
   state.view.id = id
   state.view.active = true
-  state.view.phase = 'waiting'
-  state.view.startedAt = startedAt
+  /** 🔧 先登记成 `begin`：这段时间状态可见（前端能显示"正在建场次"），但**不许叫停**（写请求在途中） */
+  state.view.phase = 'begin'
+  state.view.phaseMessage = '正在创建跑步会话（getRunBegin，服务端发出）…'
   state.input = input
   state.io = isDryRun() ? dryRunIo() : proxyIo(origin, input)
+  push('step', SUBMIT_PROGRESS.begin(input.meta.lineName, input.meta.runTypeLabel))
+  logInfo('run', '开始建场次（getRunBegin，本轮由服务端发出）', {
+    runId: id,
+    line: input.meta.lineName,
+    km: input.meta.km,
+  })
+
+  const beginRes = await state.io.post(MP_ENDPOINTS.runBegin.path, input.beginRequest, WRITE_TIMEOUT_MS)
+  const beginVerdict = judgeMpResponse(beginRes.json, MP_ENDPOINTS.runBegin.payload)
+  const scantronId = String((unwrapMpResponse<{ scantronId?: string }>(beginRes.json, 'top')?.scantronId) ?? '')
+  if (!beginVerdict.ok || !scantronId) {
+    /**
+     * 建场次失败 = **没进等待、没发成绩**（与改造前"浏览器里 getRunBegin 失败"同一后果）。
+     * ⚠️ 超时是"结果未知"：上游**可能已经建了场次**而我们没拿到号 ⇒ 如实说、**不重试**
+     *    （再点一次可能建出第二个场次）。这句提示正是"超时 ≠ 失败"纪律在这条链上的落点。
+     */
+    const tokenExpired = looksLikeTokenExpired(beginRes.json)
+    const message = beginVerdict.ok
+      ? '服务端回了成功但没给场次号（响应形状变了？）'
+      : beginRes.timedOut
+        ? '建场次请求超时（结果未知）'
+        : beginVerdict.message || '建场次失败'
+    const hint = beginRes.timedOut
+      ? '建场次请求超时（结果未知）：上游可能已经建了场次、只是没把场次号给我们 —— 不要马上再点一次（可能建出第二个场次），稍后到「成绩记录」页看看有没有这条。'
+      : message
+    push('error', SUBMIT_PROGRESS.beginFail(hint))
+    logError('run', '建场次失败（getRunBegin）', {
+      runId: id,
+      message,
+      http: beginRes.http,
+      timedOut: beginRes.timedOut,
+      tokenExpired,
+    })
+    state.view.result = {
+      scoreOk: false,
+      scoreOutcome: 'failed',
+      scoreMessage: hint,
+      tokenExpired,
+      beginFailed: true,
+      beginMessage: message,
+      scantronId: '',
+    }
+    finish('error', `建场次失败：${hint}`)
+    return { ok: false, message: `开跑失败：${hint}`, id, beginFailure: { message, tokenExpired, timedOut: beginRes.timedOut } }
+  }
+
+  /** ⭐ 开跑时刻 = `getRunBegin` 应答这一刻（报文 `startTime` 与等待时长都从这里算，口径与改造前一致） */
+  const startedAt = Date.now()
   const planned = isDryRun() ? 3 : Math.max(1, Math.round(input.plannedSeconds))
+  state.input.scantronId = scantronId
+  state.view.startedAt = startedAt
+  state.view.scantronId = scantronId
   state.view.remainingSeconds = planned
+  setPhase('waiting', `场次已创建，进入真实等待（${Math.ceil(planned / 60)} 分钟）…`)
+  push('ok', SUBMIT_PROGRESS.beginOk(scantronId))
+  logInfo('run', '场次已创建（服务端发出）', {
+    runId: id,
+    scantronId,
+    plannedSeconds: planned,
+    dryRun: isDryRun(),
+  })
   /**
    * 🆕 落盘（进程级续跑）：**只写非敏感元数据** —— 走纯逻辑层的唯一出口 `toPersistedSubmitJob()`，
    * 它**不含** token / 轨迹点 / 学号（见 `utils/mp/runResume.ts` 的落盘边界）。
@@ -432,7 +559,7 @@ export function startRunSubmitJob(input: RunSubmitJobInput, origin: string): { o
       id,
       startedAt,
       plannedSeconds: planned,
-      scantronId: input.scantronId,
+      scantronId,
       baseUrl: input.baseUrl,
       context: {
         schoolCode: input.context.schoolCode,
@@ -460,7 +587,7 @@ export function startRunSubmitJob(input: RunSubmitJobInput, origin: string): { o
     // 兜底：编排里任何未捕获异常都不许让状态悬着（否则前端会一直轮询）
     finish('error', `提交作业异常：${err instanceof Error ? err.message : String(err)}`)
   })
-  return { ok: true, message: '已开始（进度会同时打在服务端终端；页面只负责展示）', id }
+  return { ok: true, message: '已开始（进度会同时打在服务端终端；页面只负责展示）', id, scantronId, startedAt }
 }
 
 /**
@@ -615,6 +742,7 @@ export function resumeRunSubmitJob(
   state.io = isDryRun() ? dryRunIo() : proxyIo(origin, input)
   state.view.active = true
   state.view.suspended = null
+  state.view.scantronId = p.scantronId
   state.view.finishedAt = 0
   setPhase('waiting', decision.reason)
 
@@ -682,8 +810,11 @@ async function runJob(id: string, opts: { waitSeconds: number; durationSeconds: 
   const scantronId = String(input.scantronId ?? '')
   const meta = input.meta
   const jobStartedAt = state.view.startedAt
-  push('step', SUBMIT_PROGRESS.begin(meta.lineName, meta.runTypeLabel))
-  push('ok', SUBMIT_PROGRESS.beginOk(scantronId))
+  /**
+   * ⚠️ "② 创建场次"那两行**不在这里打**（🔧 2026-12-07）：首发由 `startRunSubmitJob` 自己建场次
+   * 并在建完后打点；续跑那条路场次早就在了，也不该再声称"正在建场次"。
+   * 所以本函数从"③ 真实等待"开始（续跑若判"立即提交"就连等待也没有）。
+   */
   // 续跑若判定"立即提交"（`planned === 0`）就没有等待这一步，别打一行让人以为还在等
   if (planned > 0) push('step', SUBMIT_PROGRESS.wait(planned, meta.km))
 

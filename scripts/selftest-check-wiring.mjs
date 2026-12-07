@@ -74,6 +74,9 @@ const NEEDED = [
   'nuxt.config.ts',
   'pack/sea/launcher.mjs',
   'server/api/local/token-scan/start.post.ts',
+  // 🔧 2026-12-07（R2c）：检查器断言"启动作业端点必须 await 建场次"⇒ 副本里必须有这个端点，
+  //    否则基线副本会因为"找不到 start.post.ts"而失败（自测会把它误报成"守卫失效"）。
+  'server/api/local/run/submit/start.post.ts',
   // ⚠️ 2026-10-08（R15，落盘边界）：检查器要断言"落盘唯一出口存在"⇒ 纯逻辑层那份也必须在副本里，
   //    否则基线副本会因为"找不到 runResume.ts"而失败（自测会把它误报成"守卫失效"）。
   'utils/mp/runResume.ts',
@@ -157,12 +160,31 @@ try {
     } else {
       const file = join(dir, REAL_SUBMIT_REL)
       const text = readFileSync(file, 'utf8')
-      writeFileSync(file, text.replace(
-        'MpApiWrapper.getRunBegin(',
-        'MpApiWrapper.saveScores({} as never, {}), MpApiWrapper.getRunBegin(',
-      ), 'utf8')
+      // 🔧 2026-12-07：客户端已不再发 getRunBegin（那句旧锚点没了），改成插在"启动作业"之前。
+      const anchor = 'const started = await startServerSubmitJob({'
+      const injected = text.replace(anchor, 'MpApiWrapper.saveScores({} as never, {})\n    ' + anchor)
+      if (injected === text) failures.push('注入 2：submit.ts 里找不到 `const started = await startServerSubmitJob({`（自测需同步更新）')
+      writeFileSync(file, injected, 'utf8')
       const { code, out } = run(dir)
       if (code === 0) failures.push('客户端又自己发了成绩，但检查器仍然通过（唯一写出口守卫失效）')
+      else if (!out.includes('不允许')) failures.push(`报错信息不是预期的：\n${out}`)
+    }
+  }
+
+  // ---------- 注入 2a：客户端又把**建场次**搬回浏览器（2026-12-07，HANDOVER §2.2 #11）----------
+  {
+    const dir = copyBase()
+    if (!REAL_SUBMIT_REL) {
+      failures.push('找不到真实提交源文件（composables/real/submit.ts / composables/useMpReal.ts 都不存在）：自测需同步更新')
+    } else {
+      const file = join(dir, REAL_SUBMIT_REL)
+      const text = readFileSync(file, 'utf8')
+      const anchor = 'const started = await startServerSubmitJob({'
+      const injected = text.replace(anchor, 'await MpApiWrapper.getRunBegin({} as never, {})\n    ' + anchor)
+      if (injected === text) failures.push('注入 2a：submit.ts 里找不到 `const started = await startServerSubmitJob({`（自测需同步更新）')
+      writeFileSync(file, injected, 'utf8')
+      const { code, out } = run(dir)
+      if (code === 0) failures.push('客户端又自己建场次，但检查器仍然通过（"建场次只在服务端"守卫失效）')
       else if (!out.includes('不允许')) failures.push(`报错信息不是预期的：\n${out}`)
     }
   }
@@ -409,6 +431,33 @@ try {
     if (code === 0) failures.push('把在途输入直接写盘，但检查器仍然通过（R15 落盘边界守卫失效）')
     else if (!out.includes('落盘')) failures.push(`报错信息不是预期的：\n${out}`)
   }
+  // ---------- 注入 19：启动作业端点不再等建场次（R2c，2026-12-07 新加）----------
+  // 模拟"先回 200、后台再建场次"：那等于把老缝挪了个位置 —— 调用方拿到应答时场次号仍可能不在磁盘上。
+  {
+    const dir = copyBase()
+    const file = join(dir, 'server/api/local/run/submit/start.post.ts')
+    const text = readFileSync(file, 'utf8')
+    const injected = text.replace('await startRunSubmitJob(', 'void startRunSubmitJob(')
+    if (injected === text) failures.push('注入 19：start.post.ts 里找不到 `await startRunSubmitJob(`（自测需同步更新）')
+    writeFileSync(file, injected, 'utf8')
+    const { code, out } = run(dir)
+    if (code === 0) failures.push('启动作业端点不等待建场次，但检查器仍然通过（R2c 守卫失效）')
+    else if (!out.includes('必须')) failures.push(`报错信息不是预期的：\n${out}`)
+  }
+  // ---------- 注入 20：服务端"先落盘、后建场次"（R2b 顺序，2026-12-07 新加）----------
+  // 顺序反了就意味着场次号在落盘那一刻还不存在 ⇒ 关掉进程就救不回（正是 #11 要堵的缝）。
+  {
+    const dir = copyBase()
+    const file = join(dir, 'server/utils/runSubmitJob.ts')
+    const text = readFileSync(file, 'utf8')
+    const beginLine = '  const beginRes = await state.io.post(MP_ENDPOINTS.runBegin.path, input.beginRequest, WRITE_TIMEOUT_MS)'
+    const injected = text.replace(beginLine, '    persistJob()\n' + beginLine)
+    if (injected === text) failures.push('注入 20：runSubmitJob.ts 里找不到建场次那一行（自测需同步更新）')
+    writeFileSync(file, injected, 'utf8')
+    const { code, out } = run(dir)
+    if (code === 0) failures.push('建场次被排到落盘之后，但检查器仍然通过（建场次顺序守卫失效）')
+    else if (!out.includes('顺序错误')) failures.push(`报错信息不是预期的：\n${out}`)
+  }
 } finally {
   rmSync(sandbox, { recursive: true, force: true })
 }
@@ -420,10 +469,11 @@ if (failures.length) {
   process.exit(1)
 }
 console.log(
-  '✅ 自测通过：基线通过、19 类注入（E33 复发 / **客户端绕过唯一写出口（自发票据）** / ' +
-    '**服务端作业两次写顺序反了** / 顺序错乱 / 绕过明细构造器 / 绕过成绩构造器 / 纯逻辑层拉框架 / ' +
+  '✅ 自测通过：基线通过、22 类注入（E33 复发 / **客户端绕过唯一写出口（自发票据）** / ' +
+    '**客户端又把建场次搬回浏览器** / **服务端作业两次写顺序反了** / 顺序错乱 / 绕过明细构造器 / 绕过成绩构造器 / 纯逻辑层拉框架 / ' +
     '代理重复声明前缀 / 模板裸取可空状态 / 空 catch / 夜间限制套回「开始跑步」/ 提示退回字符串注入键 / ' +
     'kebab 绑定丢 prop / **开始跑步不再要求已配置跑道** / **dev 少了 host** / **本机回调写死地址族** / ' +
-    '**`.ps1` 丢 BOM** / **报文里塞了本机几何** / **把在途输入直接写进落盘作业（R15 落盘边界）**）都被抓到且退出码非 0，' +
+    '**`.ps1` 丢 BOM** / **报文里塞了本机几何** / **把在途输入直接写进落盘作业（R15 落盘边界）** / ' +
+    '**启动作业端点不等建场次（R2c）** / **服务端先落盘后建场次**）都被抓到且退出码非 0，' +
     '且"写了 v-if 守卫"的反向用例不会被误报。',
 )
