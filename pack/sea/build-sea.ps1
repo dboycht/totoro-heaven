@@ -248,6 +248,7 @@ $content = (Get-Content $srcLauncher -Raw -Encoding UTF8) -replace "__APP_VERSIO
 # with "Could not resolve"). Keep this file ASCII-only: it ships without BOM and PS 5.1 reads it
 # as ANSI (see wiring guard R13 / E14).
 Copy-Item (Join-Path $PSScriptRoot 'banner.mjs') (Join-Path $distSea 'banner.mjs') -Force
+Copy-Item (Join-Path $PSScriptRoot 'portOwner.mjs') (Join-Path $distSea 'portOwner.mjs') -Force
 $bundleArgs = @($tmpLauncher, '--bundle', '--platform=node', '--format=cjs', '--target=node22', "--outfile=$distSea/launcher.bundle.cjs")
 & $esbuild @bundleArgs
 if ($LASTEXITCODE -ne 0) { throw 'esbuild failed' }

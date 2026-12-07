@@ -7,6 +7,16 @@ import { exec } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import * as tar from 'tar'
 import { buildBanner } from './banner.mjs'
+import {
+  UNKNOWN_APP,
+  filterKillable,
+  formatMissingPorts,
+  formatOwnerLines,
+  groupOwners,
+  parseNetstatListeners,
+  parsePipeRows,
+  parseTasklistCsv,
+} from './portOwner.mjs'
 
 const RUNTIME_DIR = path.join(os.tmpdir(), 'totoro-heaven-runtime')
 /**
@@ -89,6 +99,81 @@ const pauseThenExit = async (code = 1) => {
   process.exit(code)
 }
 
+/* ===== 端口占用者：是谁、要不要关（2026-12-07 用户口径）=====
+ * 用户口径：「显示哪一个应用占用了这些端口，让用户决定是否进行关闭」。
+ * 解析/展示/可关判据在 `./portOwner.mjs`（纯函数、有单测），这里只做三件平台事：
+ *   ① 取原始输出（PowerShell → netstat+tasklist 兜底）；② 问 y/N；③ 真的关（taskkill /F）。
+ * ⚠️ **绝不自动关**：只关用户当场按 y 确认的那几个进程；非交互终端（探针/脚本）只报不关。
+ */
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** 跑一条命令拿 stdout（超时/无输出都返回空串，绝不抛） */
+const runCmd = (cmd, timeoutMs = 6000) =>
+  new Promise((resolve) => {
+    exec(cmd, { timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_err, stdout) =>
+      resolve(String(stdout ?? '')),
+    )
+  })
+
+/**
+ * 查这组端口上各是谁在听。
+ * 首选 PowerShell（一次拿 端口/进程名/路径）；被策略禁用或老系统则退回 `netstat -ano` + `tasklist`。
+ * ⚠️ PowerShell 输出改成 UTF-8（`[Console]::OutputEncoding`）——否则中文进程名会按 OEM 码页出来变乱码。
+ */
+async function collectOwners(ports) {
+  if (!ports.length) return []
+  const range = `${Math.min(...ports)}..${Math.max(...ports)}`
+  const ps =
+    'powershell -NoProfile -NonInteractive -Command "' +
+    '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;' +
+    `$p=${range};` +
+    'Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |' +
+    ' Where-Object { $p -contains $_.LocalPort } |' +
+    ' ForEach-Object { $x = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue;' +
+    " '{0}|{1}|{2}|{3}' -f $_.LocalPort, $_.OwningProcess, $x.ProcessName, $x.Path }\""
+  const rows = parsePipeRows(await runCmd(ps)).filter((r) => ports.includes(r.port))
+  if (rows.length) return rows
+  const listeners = parseNetstatListeners(await runCmd('netstat -ano -p tcp'), ports)
+  if (!listeners.length) return []
+  const apps = parseTasklistCsv(await runCmd('tasklist /FO CSV /NH'))
+  return listeners.map((r) => ({ ...r, app: apps.get(r.pid) ?? '' }))
+}
+
+/** 从首选端口往后找一个空闲端口（找不到返回 0） */
+async function firstFreePort() {
+  for (let p = PREFERRED_PORT; p <= PREFERRED_PORT + 20; p++) {
+    if (await isPortFree(p)) return p
+  }
+  return 0
+}
+
+/** 问一句 y/N（非 TTY 一律当 N：脚本/探针不许被挂住，更不许代关） */
+async function askYesNo(question) {
+  if (!process.stdin.isTTY) return false
+  process.stdout.write(`${question} [y/N] `)
+  return new Promise((resolve) => {
+    process.stdin.setEncoding('utf8')
+    process.stdin.resume()
+    const finish = (v) => {
+      process.stdin.pause()
+      process.stdin.removeListener('data', onData)
+      resolve(v)
+    }
+    const onData = (chunk) => {
+      const s = String(chunk).trim().toLowerCase()
+      finish(s === 'y' || s === 'yes')
+    }
+    process.stdin.once('data', onData)
+  })
+}
+
+/** 关掉选中的进程（taskkill /F 会连它的窗口一起结束；失败只忽略，不中断启动流程） */
+async function closeOwners(groups) {
+  for (const g of groups) await runCmd(`taskkill /PID ${g.pid} /F`, 5000)
+  await sleep(700)
+  return groups
+}
+
 async function pickPort() {
   /**
    * ⚠️ **2026-09-21 结构性修复（审计 B3）**：**探测整个候选端口段**，而不是只看首选端口。
@@ -108,10 +193,47 @@ async function pickPort() {
   for (let p = PREFERRED_PORT; p <= PREFERRED_PORT + 20; p++) {
     if (await isPortFree(p)) {
       if (p !== PREFERRED_PORT) {
-        console.log(`  ℹ 端口 ${PREFERRED_PORT} 已被其它程序占用，本次改用 ${p}。`)
+        // 顺延时把"3000 上是谁"报出来 —— 用户才知道为什么这次不是 3000
+        const groups = groupOwners(await collectOwners([PREFERRED_PORT]))
+        const owner = groups.length ? `（${groups[0].app || UNKNOWN_APP}，PID ${groups[0].pid}）` : ''
+        console.log(`  ℹ 端口 ${PREFERRED_PORT} 已被其它程序占用${owner}，本次改用 ${p}。`)
       }
       return p
     }
+  }
+  /** 全占：把占用者列出来，由用户决定关不关（用户 2026-12-07 口径） */
+  const ports = []
+  for (let p = PREFERRED_PORT; p <= PREFERRED_PORT + 20; p++) ports.push(p)
+  const groups = groupOwners(await collectOwners(ports))
+  const lines = formatOwnerLines(groups)
+  console.log(`\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都被其它程序占用了。`)
+  if (lines.length) {
+    console.log('\n占用这些端口的程序：')
+    for (const line of lines) console.log(`  ${line}`)
+    const covered = new Set(groups.flatMap((g) => g.ports))
+    const missingText = formatMissingPorts(ports.filter((p) => !covered.has(p)))
+    if (missingText) console.log(`  ${missingText}`)
+  } else {
+    console.log(`  ${formatMissingPorts(ports)}`)
+  }
+  const killable = filterKillable(groups, { selfPid: process.pid, parentPid: process.ppid })
+  if (killable.length) {
+    if (!process.stdin.isTTY) {
+      console.log('\n  （当前不是交互终端：不会替你关闭任何进程；请手动关闭后重试。）')
+    } else if (await askYesNo('\n是否关闭以上程序后重试？')) {
+      const closed = await closeOwners(killable)
+      console.log(
+        `  ℹ 已请求关闭 ${closed.length} 个进程（${closed.map((g) => `${g.app || UNKNOWN_APP} PID ${g.pid}`).join('、')}）。`,
+      )
+      const freed = await firstFreePort()
+      if (freed) {
+        console.log(`  ℹ 端口已释放，本次改用 ${freed}。`)
+        return freed
+      }
+      console.log('  ⚠ 关闭后端口仍被占用（可能被别的程序接手了），请手动检查。')
+    }
+  } else if (groups.length) {
+    console.log('\n  以上进程属于系统进程或启动器自身，不能代关；请手动关闭后重试。')
   }
   console.error(
     `\n启动失败：端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都被占用了。\n` +
