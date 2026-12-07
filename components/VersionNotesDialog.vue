@@ -75,7 +75,7 @@ const close = () => emit('seen')
 /**
  * 小标题的三档字号（2026-12-07 用户指出「标题与小标题一样大」）：
  * 原先三级都套 `text-subtitle-2` ⇒ 编辑器的「H 标题 / h 小标题」两个按钮在弹窗里**长得一模一样**，
- * 级别只剩一个没人看的 HTML 标签。现在按级别分档：`#` = h6（18px）/ `##` = subtitle-1（16px）/
+ * 级别只剩一个没人看的 HTML 标签。现在按级别分档：`#` = h6（20px）/ `##` = subtitle-1（16px）/
  * `###` = subtitle-2（14px）。编辑器预览（`tools/version-notes-editor/index.html` 的 `.dialog-body h*`）
  * 必须同步这三档字号，否则又变成"编辑时一样大、弹出来不一样"。
  */

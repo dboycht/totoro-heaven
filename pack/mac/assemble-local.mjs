@@ -172,7 +172,7 @@ function assemble(version) {
   fs.writeFileSync(
     path.join(ARTIFACT, '版本信息.txt'),
     [
-      '龙猫天堂 · 本机最新更新件（开发态，不是发布物）',
+      `龙猫天堂 · 本机更新件（${version} 预发布）`,
       '================================================',
       `版本号：${version}`,
       `生成时间：${nowLocal()}`,
@@ -180,7 +180,8 @@ function assemble(version) {
       '入口：双击 pack/mac/totoro-heaven-mac.command',
       '停止：在启动它的那个终端窗口按 Ctrl+C',
       '说明：每轮版本更新由 `npm run mac:local` 整体替换本目录；',
-      '      版本号 = 项目 package.json 的开发版本号，版本页显示「开发中版本」属预期。',
+      '      版本号 = 项目 package.json 的版本号；版本页内容读 releaseArt 的当前版本条目。',
+      '      发布动作（tag / Release / 对外附件）仍由用户触发，本目录不是发布物。',
       '',
     ].join('\n'),
     'utf8',
@@ -332,7 +333,7 @@ async function main() {
   console.log('\n=== 结果 ===')
   console.log(`  更新件：${ARTIFACT}`)
   console.log(`  双击入口：${path.join(ARTIFACT, 'pack', 'mac', 'totoro-heaven-mac.command')}`)
-  console.log(`  版本：${version}（开发态）· 文件数：${files}`)
+  console.log(`  版本：${version}（预发布）· 文件数：${files}`)
   if (!selftest.ok) {
     console.error('  ⚠️ 自检未过：这份更新件可能起不来，先按上面的启动输出排查再交给用户。')
     process.exit(1)
