@@ -73,3 +73,22 @@ test('日志：每行都是合法 JSON，且日志目录可用 TOTORO_LOG_DIR �
     assert.equal(typeof entry.msg, 'string')
   }
 })
+
+/**
+ * 终端镜像开关（2026-12-07 用户口径）：打包版默认安静，想看后台流程时用 `TOTORO_CONSOLE_LOG=1` 打开。
+ *
+ * 判据按用户会遇到的四种情况钉住：dev 默认打、打包版默认不打、显式 `1` 能打开打包版、
+ * 显式 `0` 能把 dev 也关掉（此外只认 `1/true/0/false`，其余值不改变默认）。
+ */
+test('终端镜像：默认 dev 打 / production 不打，TOTORO_CONSOLE_LOG 显式覆盖', () => {
+  assert.equal(logger.consoleMirrorEnabled('development', undefined), true, 'dev 默认应镜像')
+  assert.equal(logger.consoleMirrorEnabled('production', undefined), false, '打包版默认应安静')
+  assert.equal(logger.consoleMirrorEnabled(undefined, undefined), true, 'NODE_ENV 未设（旧脚本）按非 production 处理')
+  assert.equal(logger.consoleMirrorEnabled('production', '1'), true, '显式 1 应打开打包版镜像')
+  assert.equal(logger.consoleMirrorEnabled('production', 'true'), true, 'true 与 1 同义')
+  assert.equal(logger.consoleMirrorEnabled('production', ' TRUE '), true, '大小写与空白都应容忍')
+  assert.equal(logger.consoleMirrorEnabled('development', '0'), false, 'dev 也能用 0 关掉镜像')
+  assert.equal(logger.consoleMirrorEnabled('development', 'false'), false, 'false 与 0 同义')
+  assert.equal(logger.consoleMirrorEnabled('production', 'yes'), false, '不认识的取值不改变默认（打包版仍安静）')
+  assert.equal(logger.consoleMirrorEnabled('production', ''), false, '空值等于没设')
+})

@@ -409,6 +409,10 @@ async function main() {
   process.env.PORT = String(PORT)
   // ② 横幅要显示**实际**端口，所以放到定端口之后再打印；启动即**伪装口径**（§71）
   console.log(banner('disguised'))
+  // 2026-12-07 用户口径：打包版默认安静，想看后台流程时才用 TOTORO_CONSOLE_LOG=1 打开
+  if (String(process.env.TOTORO_CONSOLE_LOG ?? '').trim() === '1') {
+    console.log('  ℹ 终端日志已开启（TOTORO_CONSOLE_LOG=1）：后台动作会打印在下面（内容已脱敏）。')
+  }
   await extractAssets()
   // ②.5 解包期间的竞态收口（E90）：解包要几秒，这期间另一个实例可能已把服务起了起来
   //    （我们手里的 PORT 是解包**之前**选的）。重扫一遍：是我们 ⇒ 打开浏览器优雅退出；

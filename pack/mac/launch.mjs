@@ -346,6 +346,10 @@ async function main() {
   process.env.HOST = process.env.HOST || '127.0.0.1'
   // ③ 横幅（启动即伪装口径，§71）
   console.log(banner('disguised'))
+  // 2026-12-07 用户口径：打包版默认安静，想看后台流程时才用 TOTORO_CONSOLE_LOG=1 打开
+  if (String(process.env.TOTORO_CONSOLE_LOG ?? '').trim() === '1') {
+    console.log('  ℹ 终端日志已开启（TOTORO_CONSOLE_LOG=1）：后台动作会打印在下面（内容已脱敏）。')
+  }
   // ④ 产物检查（缺失自动构建）
   if (!ensureBuilt()) await pauseThenExit()
   // ⑤ 启动锁（单实例；等来的锁做缓冲复查，见 acquireStartupLock）

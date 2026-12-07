@@ -55,6 +55,26 @@ export function logFilePath(d = new Date()): string {
 let lastRotateAt = 0
 const ROTATE_INTERVAL_MS = 60 * 60 * 1000
 
+/**
+ * 是否把日志也镜像到**终端**（2026-12-07 用户口径：打包版默认安静，用 `TOTORO_CONSOLE_LOG` 打开）。
+ *
+ * 判据（**显式值优先**）：
+ *   · `TOTORO_CONSOLE_LOG=1` / `true` ⇒ 打（在打包版里盯后台流程用）；
+ *   · `TOTORO_CONSOLE_LOG=0` / `false` ⇒ 不打（dev 想安静也用它）；
+ *   · 没设置 ⇒ 非 production 才打（dev 默认打、打包版默认安静）。
+ *
+ * ⚠️ 打包版的"默认安静"是**编译期**的：构建时 `process.env.NODE_ENV` 被替换成 `"production"`，
+ *    这个默认分支在产物里直接折成 `false`（`console.log` 会被摇树删掉）；
+ *    开关是**运行期**环境变量，构建替换不碰它，所以打包版仍能被它打开。
+ * ⚠️ 镜像的内容是**已脱敏**的（`entry.msg` + `entry.data`），与落盘那份同一对象。
+ */
+export function consoleMirrorEnabled(nodeEnv: string | undefined, flag: string | undefined): boolean {
+  const f = String(flag ?? '').trim().toLowerCase()
+  if (f === '1' || f === 'true') return true
+  if (f === '0' || f === 'false') return false
+  return nodeEnv !== 'production'
+}
+
 /** 追加一条日志（自动脱敏 data 与 msg、自动建目录、吞掉一切异常） */
 export function logEvent(level: LogLevel, cat: string, msg: string, data?: Record<string, unknown>): void {
   try {
@@ -76,8 +96,8 @@ export function logEvent(level: LogLevel, cat: string, msg: string, data?: Recor
         /* 轮转失败不影响日志写入本身 */
       }
     }
-    // dev 下也镜像到控制台（缩略显示；用**已脱敏**的 entry.msg，不打印原始 msg）
-    if (process.env.NODE_ENV !== 'production') {
+    // dev 下默认镜像到控制台；打包版默认安静，靠 `TOTORO_CONSOLE_LOG=1` 打开（缩略显示；用**已脱敏**的 entry.msg）
+    if (consoleMirrorEnabled(process.env.NODE_ENV, process.env.TOTORO_CONSOLE_LOG)) {
       const d = entry.data && Object.keys(entry.data).length ? ` ${JSON.stringify(entry.data)}` : ''
       // eslint-disable-next-line no-console
       console.log(`[${entry.level.toUpperCase()}] [${cat}] ${entry.msg}${d}`)
@@ -113,7 +133,7 @@ export function logRawLine(level: LogLevel, cat: string, lineJson: string): void
         /* 轮转失败不影响日志写入本身 */
       }
     }
-    if (process.env.NODE_ENV !== 'production') {
+    if (consoleMirrorEnabled(process.env.NODE_ENV, process.env.TOTORO_CONSOLE_LOG)) {
       // eslint-disable-next-line no-console
       console.log(`[${level.toUpperCase()}] [${cat}] ${lineJson.slice(0, 400)}`)
     }
