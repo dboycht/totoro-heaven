@@ -116,7 +116,13 @@
       .dialog-title { display: flex; align-items: center; gap: 8px; padding: 16px 18px 6px; font-size: 17px; font-weight: 700; }
       .dialog-title .dot { color: var(--primary); }
       .dialog-body { padding: 4px 18px 12px; font-size: 14px; }
-      .dialog-body h1, .dialog-body h2, .dialog-body h3 { margin: 12px 0 6px; font-size: 14px; color: var(--primary); }
+      /**
+       * 预览必须与主程序弹窗**同一套字号**（2026-12-07 用户指出：标题与小标题看起来一样大）：
+       * 主程序按级别给不同 class（h1=h6 / h2=subtitle-1 / h3=subtitle-2）⇒ 这里也要三档分明。
+       */
+      .dialog-body h1 { margin: 16px 0 8px; font-size: 18px; font-weight: 600; color: var(--primary); }
+      .dialog-body h2 { margin: 14px 0 6px; font-size: 16px; font-weight: 500; color: var(--primary); }
+      .dialog-body h3 { margin: 12px 0 6px; font-size: 14px; font-weight: 500; color: var(--primary); }
       .dialog-body p { margin: 8px 0; }
       .dialog-body ul { margin: 8px 0; padding-left: 20px; }
       .dialog-body li { margin: 4px 0; }

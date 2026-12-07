@@ -32,7 +32,7 @@
             <component
               :is="block.kind === 'h' ? `h${block.level ?? 2}` : 'p'"
               v-else
-              :class="block.kind === 'h' ? 'text-subtitle-2 text-primary mb-2 mt-4' : 'text-body-2 mb-3'"
+              :class="block.kind === 'h' ? headingClass(block.level) : 'text-body-2 mb-3'"
             >
               <template v-for="(seg, k) in block.text" :key="`s-${k}`">
                 <strong v-if="seg.bold">{{ seg.text }}</strong>
@@ -71,6 +71,20 @@ const emit = defineEmits<{
 }>()
 
 const close = () => emit('seen')
+
+/**
+ * 小标题的三档字号（2026-12-07 用户指出「标题与小标题一样大」）：
+ * 原先三级都套 `text-subtitle-2` ⇒ 编辑器的「H 标题 / h 小标题」两个按钮在弹窗里**长得一模一样**，
+ * 级别只剩一个没人看的 HTML 标签。现在按级别分档：`#` = h6（18px）/ `##` = subtitle-1（16px）/
+ * `###` = subtitle-2（14px）。编辑器预览（`tools/version-notes-editor/index.html` 的 `.dialog-body h*`）
+ * 必须同步这三档字号，否则又变成"编辑时一样大、弹出来不一样"。
+ */
+const headingClass = (level: number | undefined): string => {
+  const base = 'text-primary mb-2 mt-4'
+  if (level === 1) return `text-h6 ${base}`
+  if (level === 3) return `text-subtitle-2 ${base}`
+  return `text-subtitle-1 ${base}`
+}
 
 /** v-dialog 自己关（Esc / 遮罩 / 关闭按钮）也按"看过"处理 */
 const onDialogToggle = (value: boolean) => {
