@@ -156,3 +156,34 @@ test('leveldbLite：截断/坏文件不抛（浏览器正在写的时候也一�
   assert.deepEqual(readSstable(Buffer.alloc(10)), [])
   assert.deepEqual(readSstable(Buffer.alloc(0)), [])
 })
+
+test('leveldbLite：WAL 每条带写入序号（WriteBatch 头 + 批内偏移），同键新旧可区分', () => {
+  const key = '_http://localhost:3309\x00\x01mp_track_library_v1'
+  const batch = (base: number, value: string): Buffer => {
+    const b = writeBatch([[key, value]])
+    b.writeUInt32LE(base, 0)
+    return b
+  }
+  const entries = readWal(walFile([batch(10, '\x01[]'), batch(500, '\x01["x"]')]))
+  assert.equal(entries.length, 2)
+  assert.equal(entries[0]!.seq, 10)
+  assert.equal(entries[1]!.seq, 500, '后一批的序号更大 ⇒ 新值')
+  assert.equal(entries[1]!.value?.toString('latin1'), '\x01["x"]')
+})
+
+test('leveldbLite：SSTable 的 internal key 尾能拆出序号（键尾不进键名）', () => {
+  const ikey = (name: string, seq: number): Buffer => {
+    const tail = Buffer.alloc(8)
+    tail[0] = 1 // put
+    tail.writeUInt32LE(seq, 1)
+    return Buffer.concat([Buffer.from(`_http://localhost:3309\x00\x01${name}`, 'latin1'), tail])
+  }
+  const got = readSstable(sstableFile([
+    [ikey('mp_a', 7), Buffer.from('\x01old', 'latin1')],
+    [ikey('mp_a', 42), Buffer.from('\x01new', 'latin1')],
+  ]))
+  assert.equal(got.length, 2)
+  assert.equal(got[0]!.key.toString('latin1').endsWith('mp_a'), true, '序号不能留在键名里')
+  assert.equal(got[0]!.seq, 7)
+  assert.equal(got[1]!.seq, 42, '同一键两条都在时靠序号定新旧')
+})

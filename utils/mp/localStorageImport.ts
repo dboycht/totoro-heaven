@@ -42,6 +42,11 @@ export interface RawStorageRecord {
   value: string | null
   /** 来源文件的新旧序号（同一批文件里越大越新）；用于冲突时"新者胜" */
   order: number
+  /**
+   * 写入序号（WAL 的 `WriteBatch` 头 / SSTable 的 internal key 尾；文件内越大越新）——
+   * 同一文件里同一个键可能有多条**同时活着**，只有它定得了先后。读不到时缺省 `0`。
+   */
+  seq?: number
 }
 
 /** 只允许本机 origin（任意端口）；线上站点的同名键不属于本机设置 */
@@ -59,6 +64,7 @@ export function parseLocalStorageRecord(
   keyBuf: Buffer | string,
   valueBuf: Buffer | null,
   order = 0,
+  seq = 0,
 ): RawStorageRecord | null {
   const raw = typeof keyBuf === 'string' ? Buffer.from(keyBuf, 'latin1') : keyBuf
   if (!raw || raw.length < 3) return null
@@ -77,7 +83,7 @@ export function parseLocalStorageRecord(
   const key = raw.subarray(start, p).toString('latin1')
   if (!key || !isManagedStorageKey(key)) return null
 
-  return { origin, key, value: valueBuf ? decodeLocalStorageValue(valueBuf) : null, order }
+  return { origin, key, value: valueBuf ? decodeLocalStorageValue(valueBuf) : null, order, seq }
 }
 
 /** value 首字节是编码标记：`0x00` = UTF-16LE，`0x01` = Latin-1；其余按 UTF-8 读 */
@@ -89,33 +95,84 @@ export function decodeLocalStorageValue(valueBuf: Buffer): string {
   return valueBuf.toString('utf8')
 }
 
+/** `planImport` 的上下文（可选）：哪个 origin 是用户此刻真正在用的 */
+export interface PlanImportContext {
+  /** 页面当前 origin，如 `location.origin`；给了就优先从它取值 */
+  currentOrigin?: string | null
+}
+
+/** 一条记录的排序键：先文件新旧，再文件内写入序号 */
+function rankOf(r: RawStorageRecord): [number, number] {
+  return [Number(r.order) || 0, Number(r.seq) || 0]
+}
+
+/** `a` 是否比 `b` 更新（`b` 是已记住的那条的 (order, seq)） */
+function isNewer(a: RawStorageRecord, bOrder: number, bSeq: number): boolean {
+  const [order, seq] = rankOf(a)
+  return order > bOrder || (order === bOrder && seq > bSeq)
+}
+
 /**
  * 把多份记录合并成"该写进磁盘的键值"（纯函数）。
  *
- * 判据：
- *   ① 只看本机 origin（`isLocalOrigin`）与本栈的键（`isManagedStorageKey`）—— 前者解析时已过滤，这里再兜一次；
- *   ② **同键冲突以 `order` 大的为准**（调用方按文件新旧给 order：越新越大）；
- *   ③ `value === null` 是删除记录：它会让该键的导入被取消（晚出现的删除优先于早出现的写入）；
- *   ④ 多个 origin 同时有数据时**合并**（例：`localhost:3000` 与 `127.0.0.1:3000` 是两份存储，
- *      但都属于同一个用户），冲突时仍是"新者胜"。
+ * 判据（按优先级，先命中者胜）：
+ *   ① 只看本机 origin（`isLocalOrigin`）与本栈的键（`isManagedStorageKey`）—— 解析时已过滤，这里再兜一次；
+ *   ② **给了 `currentOrigin` 且它确有数据时，优先取它的值**：用户此刻打开的端口就是他在用的那份，
+ *      老端口/探针临时端口即使文件更新也不该盖掉它；该 origin 里没有的键**仍然**从其它 origin 取，
+ *      这样"换到新端口后第一次启动"照样能把旧库带过来；
+ *   ③ 同键取**写入序号最大**的那条：先比文件 `order`，再比文件内 `seq` ——
+ *      只比 `order` 会在"同一文件里旧值新值都活着"时取到旧值（真机上就挑中了 5 条那份）；
+ *   ④ `value === null` 是删除记录：它会让该键的导入被取消（晚出现的删除优先于早出现的写入）；
+ *   ⑤ 多个 origin 同时有数据时**合并**（例：`localhost:3000` 与 `127.0.0.1:3000` 是两份存储，
+ *      但都属于同一个用户）。
  */
-export function planImport(records: RawStorageRecord[]): {
+export function planImport(
+  records: RawStorageRecord[],
+  context: PlanImportContext = {},
+): {
   entries: Record<string, string>
   origins: string[]
   considered: number
+  /** 是否真的从 `currentOrigin` 取了值（给端点回报用） */
+  pickedFromCurrent: boolean
 } {
-  const best = new Map<string, { value: string | null; order: number }>()
+  const current = String(context.currentOrigin ?? '').trim().toLowerCase()
+  const useCurrent = !!current && isLocalOrigin(current)
+
   const origins = new Set<string>()
+  const best = new Map<string, { value: string | null; order: number; seq: number }>()
+  const fromCurrent = new Map<string, { value: string | null; order: number; seq: number }>()
   let considered = 0
+
   for (const r of records ?? []) {
     if (!r || !isLocalOrigin(r.origin) || !isManagedStorageKey(r.key)) continue
     if (TRANSIENT_KEYS.has(r.key)) continue
     considered++
     origins.add(r.origin)
+    const isCurrent = useCurrent && r.origin.toLowerCase() === current
+
     const prev = best.get(r.key)
-    if (!prev || r.order >= prev.order) best.set(r.key, { value: r.value, order: r.order })
+    if (!prev || isNewer(r, prev.order, prev.seq)) {
+      best.set(r.key, { value: r.value, order: rankOf(r)[0], seq: rankOf(r)[1] })
+    }
+    if (isCurrent) {
+      const p2 = fromCurrent.get(r.key)
+      if (!p2 || isNewer(r, p2.order, p2.seq)) {
+        fromCurrent.set(r.key, { value: r.value, order: rankOf(r)[0], seq: rankOf(r)[1] })
+      }
+    }
   }
+
   const entries: Record<string, string> = {}
   for (const [key, v] of best) if (v.value !== null) entries[key] = v.value
-  return { entries, origins: [...origins].sort(), considered }
+
+  // ② 当前 origin 有数据 ⇒ 用它的值覆盖（它自己删掉的键也照删）
+  if (fromCurrent.size) {
+    for (const [key, v] of fromCurrent) {
+      if (v.value === null) delete entries[key]
+      else entries[key] = v.value
+    }
+  }
+
+  return { entries, origins: [...origins].sort(), considered, pickedFromCurrent: fromCurrent.size > 0 }
 }

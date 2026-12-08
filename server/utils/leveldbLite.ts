@@ -22,6 +22,13 @@ export interface LevelEntry {
   key: Buffer
   /** `null` = 删除记录 */
   value: Buffer | null
+  /**
+   * 写入序号（SSTable 的 internal key 尾 / WAL 的 `WriteBatch` 头）。
+   *
+   * 同一个键在一个文件里可能有多条**同时活着**（compaction 之前），按"文件内出现顺序"取会把旧值当新值；
+   * 只有序号能定先后。读不到时缺省 `0`。
+   */
+  seq?: number
 }
 
 /* ---------- varint（LevelDB 的 32 位变长整数） ---------- */
@@ -124,6 +131,20 @@ function blockEntries(block: Buffer): Array<[Buffer, Buffer]> {
   return out
 }
 
+/**
+ * internal key 的末 8 字节 = 序号（56 位）+ 类型（低 8 位：put=1 / delete=0）。
+ *
+ * @returns 用户键与序号；末字节不是 0/1 时视为"键里没有尾"（旧格式），原样返回、序号 `0`
+ */
+function unpackInternalKey(ikey: Buffer): { key: Buffer; seq: number } {
+  if (ikey.length < 8) return { key: ikey, seq: 0 }
+  const t = ikey.subarray(ikey.length - 8)
+  if (t[0]! > 1) return { key: ikey, seq: 0 }
+  // 56 位序号：低位在前（超过 2^32 的部分用浮点累加，只用于比大小）
+  const seq = (t[1]! | (t[2]! << 8) | (t[3]! << 16) | (t[4]! << 24)) + t[5]! * 0x100000000 + t[6]! * 0x10000000000
+  return { key: ikey.subarray(0, ikey.length - 8), seq }
+}
+
 /** 解析一个 SSTable（`*.ldb`）里的全部条目 */
 export function readSstable(buf: Buffer): LevelEntry[] {
   if (buf.length < 48) return []
@@ -147,7 +168,10 @@ export function readSstable(buf: Buffer): LevelEntry[] {
       let size: number
       ;[off, q] = readVarint(handle, q)
       ;[size, q] = readVarint(handle, q)
-      for (const [k, v] of blockEntries(readBlock(buf, off, size))) out.push({ key: k, value: v })
+      for (const [k, v] of blockEntries(readBlock(buf, off, size))) {
+        const { key, seq } = unpackInternalKey(k)
+        out.push({ key, value: v, seq })
+      }
     }
   } catch {
     // 文件正在写 / 截断：能读多少算多少
@@ -196,6 +220,8 @@ export function readWal(buf: Buffer): LevelEntry[] {
     try {
       if (rec.length < 12) continue
       const count = rec.readUInt32LE(8)
+      // WriteBatch 头 8 字节是本批首个序号；批内每条 +1（只取低 32 位，够比先后）
+      const baseSeq = rec.readUInt32LE(0)
       let p = 12
       for (let i = 0; i < count && p < rec.length; i++) {
         const tag = rec[p++]!
@@ -209,9 +235,9 @@ export function readWal(buf: Buffer): LevelEntry[] {
           ;[vlen, p] = readVarint(rec, p)
           const value = rec.subarray(p, p + vlen)
           p += vlen
-          out.push({ key, value })
+          out.push({ key, value, seq: baseSeq + i })
         } else {
-          out.push({ key, value: null })
+          out.push({ key, value: null, seq: baseSeq + i })
         }
       }
     } catch {

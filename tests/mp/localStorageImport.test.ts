@@ -62,6 +62,7 @@ test('localImport：解析真实形态的键（带格式字节、UTF-16 值）',
     key: 'mp_ldb_ground_truth',
     value: 'value-中文-abc',
     order: 0,
+    seq: 0,
   })
 })
 
@@ -119,4 +120,61 @@ test('localImport：多个本机 origin 合并（localhost 与 127.0.0.1 是同�
   ])
   assert.deepEqual(Object.keys(planned.entries).sort(), ['mp_device_profile', 'totoro_theme_mode_v1'])
   assert.equal(planned.considered, 2)
+})
+
+test('localImport：同一文件里旧值新值都活着时，按写入序号取最新（只比 order 会挑到旧的）', () => {
+  // 真机现场：同一个 leveldb 里 mp_track_library_v1 有 23 条与 5 条两份，旧的先写、新的后写；
+  // 若只按"文件新旧"比较，两条 order 相同 ⇒ 先出现的那条被当成结果（挑中了 5 条那份）
+  const sameFile = [
+    { origin: 'http://localhost:3309', key: 'mp_track_library_v1', value: '[]', order: 7, seq: 10 },
+    { origin: 'http://localhost:3309', key: 'mp_track_library_v1', value: '["x","y"]', order: 7, seq: 99 },
+  ]
+  assert.equal(planImport(sameFile).entries.mp_track_library_v1, '["x","y"]', '序号大的胜出')
+
+  // 反过来写（新值在后、序号更大）也必须取新值，不能取"最后出现的那条"以外的东西
+  const reversed = [
+    { origin: 'http://localhost:3309', key: 'mp_track_library_v1', value: '["x","y"]', order: 7, seq: 99 },
+    { origin: 'http://localhost:3309', key: 'mp_track_library_v1', value: '[]', order: 7, seq: 10 },
+  ]
+  assert.equal(planImport(reversed).entries.mp_track_library_v1, '["x","y"]', '顺序不影响结果')
+})
+
+test('localImport：给了当前 origin 就只从它取值（老端口更新也不覆盖正在用的那份）', () => {
+  const records = [
+    // 老端口：更新到 11-30 的 23 条，文件更新（order 更大）
+    { origin: 'http://127.0.0.1:3000', key: 'mp_track_library_v1', value: '[23 条]', order: 90 },
+    // 用户此刻在用的端口：今晚导入的 22 条
+    { origin: 'http://localhost:3309', key: 'mp_track_library_v1', value: '[22 条]', order: 10 },
+  ]
+  const planned = planImport(records, { currentOrigin: 'http://localhost:3309' })
+  assert.equal(planned.entries.mp_track_library_v1, '[22 条]', '当前 origin 优先，即使它文件更旧')
+  assert.equal(planned.pickedFromCurrent, true)
+
+  // 不给 origin（旧行为）⇒ 仍是文件新者胜
+  assert.equal(planImport(records).entries.mp_track_library_v1, '[23 条]')
+})
+
+test('localImport：当前 origin 只收窄取值，不阻断"它没有的键从别的 origin 补"', () => {
+  const planned = planImport(
+    [
+      { origin: 'http://localhost:4100', key: 'mp_device_profile', value: 'android-new', order: 5 },
+      { origin: 'http://127.0.0.1:3000', key: 'mp_track_library_v1', value: '[旧库]', order: 1 },
+      { origin: 'http://127.0.0.1:3000', key: 'totoro_theme_mode_v1', value: 'dark', order: 1 },
+    ],
+    { currentOrigin: 'http://localhost:4100' },
+  )
+  assert.equal(planned.entries.mp_device_profile, 'android-new', '当前 origin 的值')
+  assert.equal(planned.entries.mp_track_library_v1, '[旧库]', '当前 origin 没有的键仍从旧 origin 迁移')
+  assert.equal(planned.entries.totoro_theme_mode_v1, 'dark')
+})
+
+test('localImport：当前 origin 里该键被删了，就不导入它（删除优先于别处的旧值）', () => {
+  const planned = planImport(
+    [
+      { origin: 'http://localhost:4100', key: 'mp_track_library_v1', value: null, order: 5, seq: 1 },
+      { origin: 'http://127.0.0.1:3000', key: 'mp_track_library_v1', value: '[旧库]', order: 1 },
+    ],
+    { currentOrigin: 'http://localhost:4100' },
+  )
+  assert.equal('mp_track_library_v1' in planned.entries, false)
 })

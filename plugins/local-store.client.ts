@@ -36,6 +36,16 @@ import {
 const ALL_PATH = '/api/local/storage/all'
 const SET_PATH = '/api/local/storage/set'
 const MIGRATE_PATH = '/api/local/storage/migrate'
+const MERGE_PATH = '/api/local/storage/merge'
+
+/** 页面此刻的 origin（同步可用；取不到就空串 ⇒ 服务端退回"按写入先后取最新"） */
+function currentOrigin(): string {
+  try {
+    return String(location.origin || '')
+  } catch {
+    return ''
+  }
+}
 
 /** 同步读一个接口（`ssr:false` 的纯客户端页面里可用；失败一律返回 null） */
 function syncGetJson(url: string): unknown {
@@ -169,7 +179,8 @@ export function bootstrapLocalStore(force = false): {
    * 判据：`exists === false` 才做 —— 磁盘里已有键时不该去动浏览器数据（迁移只补缺，且没必要读盘）。
    */
   if (remote && remote.exists === false) {
-    const migrated = syncPostJson(MIGRATE_PATH, {}) as { added?: number } | null
+    // 带上当前 origin：用户此刻打开的端口就是他在用的那份，优先从它取值（`planImport` 判据②）
+    const migrated = syncPostJson(MIGRATE_PATH, { origin: currentOrigin() }) as { added?: number } | null
     if (migrated && migrated.added) remote = syncGetJson(ALL_PATH) as typeof remote
     if (import.meta.dev) console.info(`[local-store] migrated ${migrated?.added ?? 0} key(s) from browser storage`)
   }
@@ -192,11 +203,13 @@ export function bootstrapLocalStore(force = false): {
 /** 把"缓存有、磁盘没有"的键补进磁盘（fire-and-forget） */
 function mergeIntoDisk(add: Record<string, string>): void {
   try {
-    void fetch('/api/local/storage/merge', {
+    const body = JSON.stringify({ entries: add })
+    void fetch(MERGE_PATH, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ entries: add }),
-      keepalive: true,
+      body,
+      // 与写穿同一条判据：超 64 KiB 带 keepalive 会被浏览器拒发（路线库就超）
+      keepalive: shouldUseKeepalive(body),
     }).catch(() => {})
   } catch {
     /* 下次启动会再补 */

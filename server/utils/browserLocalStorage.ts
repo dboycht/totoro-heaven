@@ -96,7 +96,13 @@ export function candidateLevelDbDirs(): string[] {
  */
 export function collectBrowserLocalStorageRecords(dirs: string[] = candidateLevelDbDirs()): RawStorageRecord[] {
   const records: RawStorageRecord[] = []
-  dirs.forEach((dir, order) => {
+  /**
+   * 目录秩占高位、文件名序号占低位：`order` 先比"哪个目录（浏览器/profile）更新"，
+   * 再比"目录里哪个文件更新"（`000123.log` 永远比 `000045.ldb` 新 ⇒ 按文件名排即可）。
+   */
+  const DIR_STRIDE = 100000
+  dirs.forEach((dir, dirIndex) => {
+    const dirOrder = dirIndex * DIR_STRIDE
     const tmp = mkdtempSync(join(tmpdir(), 'totoro-ldb-'))
     try {
       // 复制一份再读：不碰原库（浏览器持锁），也不受读取过程中的写入影响
@@ -108,7 +114,8 @@ export function collectBrowserLocalStorageRecords(dirs: string[] = candidateLeve
           /* 单个文件复制失败：跳过 */
         }
       }
-      for (const name of readdirSync(tmp)) {
+      const names = readdirSync(tmp).filter((n) => /\.(ldb|log|sst)$/.test(n)).sort()
+      for (const [fileIndex, name] of names.entries()) {
         let entries: LevelEntry[] = []
         try {
           const buf = readFileSync(join(tmp, name))
@@ -117,7 +124,7 @@ export function collectBrowserLocalStorageRecords(dirs: string[] = candidateLeve
           continue
         }
         for (const e of entries) {
-          const rec = parseLocalStorageRecord(e.key, e.value, order)
+          const rec = parseLocalStorageRecord(e.key, e.value, dirOrder + fileIndex, e.seq)
           if (rec) records.push(rec)
         }
       }

@@ -21,11 +21,16 @@ import { collectBrowserLocalStorageRecords } from '../../../utils/browserLocalSt
 export default defineEventHandler(async (event) => {
   assertLocalRequest(event)
   setHeader(event, 'cache-control', 'no-store')
-  const body = (await readBody(event).catch(() => null)) as { force?: boolean } | null
+  const body = (await readBody(event).catch(() => null)) as { force?: boolean; origin?: string } | null
   const force = body?.force === true
+  /**
+   * 页面此刻的 origin（`location.origin`）：用户正在用的那一份优先，见 `planImport` 判据②。
+   * 只是"取值偏好"，不是安全边界 —— 能写磁盘仍由 `assertLocalRequest` 守。
+   */
+  const origin = String(body?.origin ?? '').trim()
 
   const records = collectBrowserLocalStorageRecords()
-  const planned = planImport(records)
+  const planned = planImport(records, { currentOrigin: origin })
   const existing = readStoreEntries()
 
   const add: Record<string, string> = {}
@@ -38,6 +43,7 @@ export default defineEventHandler(async (event) => {
     ok: true,
     scanned: records.length,
     considered: planned.considered,
+    pickedFromCurrent: planned.pickedFromCurrent,
     origins: planned.origins,
     candidates: Object.keys(planned.entries).length,
     added,
