@@ -17,8 +17,9 @@
  *    所以同 origin 再打开也照灌 —— 跳过会把"在另一个端口刚改的值"挡在门外（实测踩过）。
  *
  * ## 边界（如实写）
- * - 只覆盖 **Chromium 系浏览器**（Edge/Chrome/Brave…）：这套是页面内的 `localStorage`，与浏览器无关；
- *   但**旧数据的一次性迁移**（从旧 origin 的 LevelDB 只读导入）是平台侧实现，见 `state.json` 与 Mac/Windows 各自实现。
+ * - **旧数据的一次性迁移**：磁盘为空时（升级到本机制后的第一次启动），同步 `POST /api/local/storage/migrate`，
+ *   服务端只读扫描本机浏览器 LevelDB（复制一份再读），把**旧 origin** 里的本栈键补进磁盘，再照常灌入。
+ *   只认本机 origin（localhost / 127.0.0.1）与本栈键；磁盘已有的键不覆盖。
  * - `localStorage` 不可用（隐私模式）⇒ 全程安静跳过，不打断启动。
  * - 🔒 含 token 的键（`mp_session`）读写在内存与本地接口之间，**不进日志**（契约见 `utils/mp/localStore.ts`）。
  */
@@ -33,6 +34,7 @@ import {
 /** API 路径（只本机可访问，见 `server/api/local/storage/*`） */
 const ALL_PATH = '/api/local/storage/all'
 const SET_PATH = '/api/local/storage/set'
+const MIGRATE_PATH = '/api/local/storage/migrate'
 
 /** 同步读一个接口（`ssr:false` 的纯客户端页面里可用；失败一律返回 null） */
 function syncGetJson(url: string): unknown {
@@ -40,6 +42,23 @@ function syncGetJson(url: string): unknown {
     const xhr = new XMLHttpRequest()
     xhr.open('GET', url, false)
     xhr.send()
+    if (xhr.status < 200 || xhr.status >= 300) return null
+    return JSON.parse(xhr.responseText)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 同步 POST（只用于"启动前把旧数据救回来"这一件事：必须先于灌入完成，所以不能用 async）。
+ * 失败一律返回 null —— 迁移是尽力而为，读不到就当没有旧数据。
+ */
+function syncPostJson(url: string, body: unknown): unknown {
+  try {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url, false)
+    xhr.setRequestHeader('content-type', 'application/json')
+    xhr.send(JSON.stringify(body))
     if (xhr.status < 200 || xhr.status >= 300) return null
     return JSON.parse(xhr.responseText)
   } catch {
@@ -137,7 +156,16 @@ export function bootstrapLocalStore(force = false): {
   merged: number
 } {
   void force
-  const remote = syncGetJson(ALL_PATH) as { entries?: Record<string, string> } | null
+  let remote = syncGetJson(ALL_PATH) as { entries?: Record<string, string>; exists?: boolean } | null
+  /**
+   * 磁盘还是空的 ⇒ 先尝试**一次性迁移**（从本机浏览器旧 origin 只读导入），再取一次。
+   * 判据：`exists === false` 才做 —— 磁盘里已有键时不该去动浏览器数据（迁移只补缺，且没必要读盘）。
+   */
+  if (remote && remote.exists === false) {
+    const migrated = syncPostJson(MIGRATE_PATH, {}) as { added?: number } | null
+    if (migrated && migrated.added) remote = syncGetJson(ALL_PATH) as typeof remote
+    if (import.meta.dev) console.info(`[local-store] migrated ${migrated?.added ?? 0} key(s) from browser storage`)
+  }
   const storeEntries =
     remote && typeof remote === 'object' && remote.entries && typeof remote.entries === 'object'
       ? (remote.entries as Record<string, string>)
