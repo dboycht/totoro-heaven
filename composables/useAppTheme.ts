@@ -1,0 +1,159 @@
+/**
+ * **主题（浅色 / 深色 / 跟随系统）的状态层**（2026-12-08）
+ *
+ * 用户口径："添加主题切换的相关控件" —— 要求一个能点的控件，选了要记住，重开还是那个样子。
+ *
+ * 三件事：
+ *   ① `mode`：用户选的模式（`light` / `dark` / `system`），存 `localStorage`（本机偏好，不上服务端）；
+ *   ② `resolvedTheme`：真正生效的主题 —— `system` 时看系统 `prefers-color-scheme`，系统改了实时跟随；
+ *   ③ 落地：切 Vuetify 主题名 + 写 `<html data-theme>` 与 `class="dark"` + `color-scheme`。
+ *
+ * ⚠️ 为什么同时写 `data-theme` 和 `class`：Vuetify 只认自己的主题名；而我们自己的 CSS
+ *    （`assets/css/main.css`）与将来的玻璃库认 `data-theme`/`dark` class。两边都写才不会一边亮一边暗。
+ *
+ * ⚠️ 为什么主题名只给 `light`/`dark` 两个：Vuetify 的 `theme.global.name` 必须是**已注册的主题名**，
+ *    `system` 只是一个"选法"，不是主题 —— 解析成 light/dark 再写进去。
+ */
+import type { ThemeInstance } from 'vuetify'
+
+export type ThemeMode = 'light' | 'dark' | 'system'
+export type ResolvedTheme = 'light' | 'dark'
+
+/** 本机主题偏好（换机器/清缓存 ⇒ 回到默认深色，符合预期） */
+export const THEME_MODE_KEY = 'totoro_theme_mode_v1'
+
+/** 系统深色判据 */
+const DARK_MEDIA = '(prefers-color-scheme: dark)'
+
+export function isThemeMode(v: unknown): v is ThemeMode {
+  return v === 'light' || v === 'dark' || v === 'system'
+}
+
+/** 读本机偏好；读不到/被禁（隐私模式）一律当默认值 `dark`（本项目一直是深色皮肤） */
+function readMode(): ThemeMode {
+  if (typeof window === 'undefined') return 'dark'
+  try {
+    const v = window.localStorage.getItem(THEME_MODE_KEY)
+    return isThemeMode(v) ? v : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
+/** 系统是否深色；非浏览器环境按深色（与服务端/构建期无关紧要，`ssr:false` 下不会跑到） */
+function systemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
+  return window.matchMedia(DARK_MEDIA).matches
+}
+
+/** 模式 → 真正生效的主题名 */
+export function resolveTheme(mode: ThemeMode): ResolvedTheme {
+  if (mode === 'system') return systemPrefersDark() ? 'dark' : 'light'
+  return mode
+}
+
+/**
+ * 插件建 Vuetify 时要用它当 `defaultTheme`：先读偏好算出生效主题，避免"先深后浅"闪一下。
+ */
+export function initialThemeName(): ResolvedTheme {
+  return resolveTheme(readMode())
+}
+
+// —— 模块级单例（整个应用共用一份；`useAppTheme()` 只是读它） ——
+const mode = ref<ThemeMode>(readMode())
+const resolvedTheme = ref<ResolvedTheme>(resolveTheme(mode.value))
+
+let vuetifyTheme: ThemeInstance | null = null
+let mediaList: MediaQueryList | null = null
+let installed = false
+
+/** 把当前 `mode` 落到三个地方：Vuetify 主题名、`<html data-theme>`、`<html class="dark">` */
+function paint(): void {
+  const next = resolveTheme(mode.value)
+  resolvedTheme.value = next
+
+  if (vuetifyTheme) {
+    // `global.name` 是唯一能即时切换已注册主题的入口（组件上不要再写死 theme="dark"）
+    vuetifyTheme.global.name.value = next
+  }
+
+  if (typeof document !== 'undefined') {
+    const el = document.documentElement
+    el.dataset.theme = next
+    el.classList.toggle('dark', next === 'dark')
+    // 让原生控件（滚动条、输入框、日期选择器）跟着换，不然浅色页面里会冒出深色滚动条
+    el.style.colorScheme = next === 'dark' ? 'dark' : 'light'
+  }
+}
+
+function persist(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(THEME_MODE_KEY, mode.value)
+  } catch {
+    /* 隐私模式/配额：内存里已生效，只影响"下次启动还记不记得"，可静默 */
+  }
+}
+
+/** 系统主题变化时，只有 `mode === 'system'` 才需要重画 */
+function onSystemChange(): void {
+  if (mode.value === 'system') paint()
+}
+
+/** 切换模式（`system` 会立刻按当前系统偏好解析） */
+export function setThemeMode(next: ThemeMode): void {
+  if (!isThemeMode(next) || next === mode.value) {
+    // 同值也重画一次：`system` 下系统偏好可能已经变了，而这里没收到事件
+    paint()
+    return
+  }
+  mode.value = next
+  persist()
+  paint()
+}
+
+/**
+ * 三种模式依次轮换：浅色 → 深色 → 跟随系统 → 浅色。
+ * 图标/菜单的快捷入口用它（比三个按钮省地方）。
+ */
+export function cycleThemeMode(): void {
+  const order: ThemeMode[] = ['light', 'dark', 'system']
+  const i = order.indexOf(mode.value)
+  setThemeMode(order[(i + 1) % order.length]!)
+}
+
+/**
+ * 装好 Vuetify 主题实例（由 `plugins/vuetify.ts` 调一次）：
+ * 绑定实例 + 只听一次系统变化 + 立刻落地。
+ *
+ * ⚠️ 用 `installed` 兜住 HMR/重复调用：重复 addEventListener 会在每次热更新后多叠一个监听。
+ */
+export function installAppTheme(theme: ThemeInstance): void {
+  vuetifyTheme = theme
+  if (!installed && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    mediaList = window.matchMedia(DARK_MEDIA)
+    if (typeof mediaList.addEventListener === 'function') {
+      mediaList.addEventListener('change', onSystemChange)
+    } else {
+      // 老 Safari（< 14）只有 addListener
+      mediaList.addListener(onSystemChange)
+    }
+    installed = true
+  }
+  paint()
+}
+
+export interface UseAppThemeReturn {
+  /** 用户选的模式（含 `system`） */
+  mode: Ref<ThemeMode>
+  /** 真正生效的主题（`light` / `dark`） */
+  resolvedTheme: Ref<ResolvedTheme>
+  /** 指定一个模式 */
+  setMode: (next: ThemeMode) => void
+  /** 按 浅色 → 深色 → 跟随系统 轮换 */
+  cycle: () => void
+}
+
+export function useAppTheme(): UseAppThemeReturn {
+  return { mode, resolvedTheme, setMode: setThemeMode, cycle: cycleThemeMode }
+}

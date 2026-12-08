@@ -96,6 +96,17 @@ export default defineNuxtConfig({
   app: {
     head: {
       title: '龙猫天堂 · 阳光跑助手',
+      /**
+       * 主题预热（2026-12-08）：`ssr:false` 下页面是空的 `index.html`，先渲染再挂载 Vue；
+       * 选浅色的人每次启动都会先看到一帧深色底（`main.css` 的默认 `--app-bg: #121212`）。
+       * 这段同步脚本在 `<head>` 里就跑，把 `data-theme` / `dark` class / `color-scheme` 先定好，
+       * 首帧就是正确颜色；真正的状态仍在 `composables/useAppTheme.ts`（下面的键名必须与它一致）。
+       */
+      script: [
+        {
+          innerHTML: `(function(){try{var k='totoro_theme_mode_v1';var m=localStorage.getItem(k)||'dark';var d=m==='system'?window.matchMedia('(prefers-color-scheme: dark)').matches:m==='dark';var r=d?'dark':'light';var e=document.documentElement;e.dataset.theme=r;if(d){e.classList.add('dark')}e.style.colorScheme=r}catch(_){}})()`,
+        },
+      ],
       meta: [
         { charset: 'utf-8' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },

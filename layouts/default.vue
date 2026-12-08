@@ -45,6 +45,8 @@
       </v-chip>
       <v-btn v-if="isLoggedIn && isRealSession" icon="mdi-logout" title="退出登录（并清除本机 token）" @click="doLogout" />
 
+      <!-- 主题切换（2026-12-08）：浅色 / 深色 / 跟随系统，选择记在本机（`composables/useAppTheme.ts`） -->
+      <ThemeSwitch />
       <v-btn icon="mdi-information-outline" title="关于" @click="aboutOpen = true" />
       <AboutDialog v-model="aboutOpen" />
       <!-- 🆕 2026-11-28（用户口径）：启动新版本弹一次「更新了什么」；文案由独立编辑器写进

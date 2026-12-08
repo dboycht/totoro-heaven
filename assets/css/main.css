@@ -1,10 +1,23 @@
+/*
+ * 页面底色（2026-12-08 主题切换）：不再写死 `#121212`。
+ * 用自己的一对变量而不是 Vuetify 的 `--v-theme-background` —— 那个变量挂在 `.v-application` 上，
+ * `html`/`body` 在它外面，取不到（会退回透明/白底，切深色时露白边）。
+ * 变量由 `composables/useAppTheme.ts` 写在 `<html data-theme>` 上。
+ */
+:root {
+  --app-bg: #121212;
+}
+:root[data-theme='light'] {
+  --app-bg: #f5f6f8;
+}
+
 html,
 body,
 #__nuxt {
   min-height: 100%;
   margin: 0;
   padding: 0;
-  background: #121212;
+  background: var(--app-bg);
 }
 
 /* 允许页面内容超高时自然滚动，避免被固定高度/overflow 截断（补跑长卡片等） */
