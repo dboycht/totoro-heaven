@@ -21,10 +21,12 @@
         <v-list-item
           v-for="opt in group.items"
           :key="opt.value"
-          :title="opt.title"
           :subtitle="opt.hint"
           @click="setMode(opt.value)"
         >
+          <template #title>
+            {{ opt.title }}<span v-if="opt.test" class="text-medium-emphasis">（测试）</span>
+          </template>
           <template #prepend>
             <v-icon :icon="opt.icon" class="mr-3" />
           </template>
@@ -48,6 +50,8 @@ interface Option {
   title: string
   hint: string
   icon: string
+  /** 实验性外观：文案后标「（测试）」，用户据此判断"这是新东西、可能会变" */
+  test?: boolean
 }
 
 /**
@@ -66,9 +70,9 @@ const groups: { title: string; items: Option[] }[] = [
   {
     title: '液态玻璃',
     items: [
-      { value: 'glass-light', title: '液态玻璃浅色', hint: '半透明面板 + 彩色光斑壁纸', icon: 'mdi-blur' },
-      { value: 'glass-dark', title: '液态玻璃深色', hint: '深色玻璃，夜里不刺眼', icon: 'mdi-blur' },
-      { value: 'glass-auto', title: '液态玻璃自动切换', hint: '跟随系统的玻璃皮肤', icon: 'mdi-blur-radial' },
+      { value: 'glass-light', title: '液态玻璃浅色', hint: '半透明面板 + 彩色光斑壁纸', icon: 'mdi-blur', test: true },
+      { value: 'glass-dark', title: '液态玻璃深色', hint: '深色玻璃，夜里不刺眼', icon: 'mdi-blur', test: true },
+      { value: 'glass-auto', title: '液态玻璃自动切换', hint: '跟随系统的玻璃皮肤', icon: 'mdi-blur-radial', test: true },
     ],
   },
 ]
