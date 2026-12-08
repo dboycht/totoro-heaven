@@ -24,13 +24,19 @@ html.glass {
   --glass-border: rgba(255, 255, 255, 0.75);
   --glass-inner: rgba(255, 255, 255, 0.55);
   --glass-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
-  --glass-wallpaper:
-    radial-gradient(30vw 30vw at 8% 4%, #a8e6c8 0%, rgba(168, 230, 200, 0) 70%),
-    radial-gradient(26vw 26vw at 92% 8%, #bcd7ff 0%, rgba(188, 215, 255, 0) 68%),
-    radial-gradient(34vw 34vw at 50% 44%, #f5c9f0 0%, rgba(245, 201, 240, 0) 72%),
-    radial-gradient(32vw 32vw at 86% 92%, #ffd8b8 0%, rgba(255, 216, 184, 0) 70%),
-    radial-gradient(28vw 28vw at 10% 96%, #d9ccff 0%, rgba(217, 204, 255, 0) 68%),
-    linear-gradient(180deg, #f7f9fc 0%, #eef2f8 100%);
+  /* 底色（静态、铺满视口；球在它上面游动，所以四边永远不露白） */
+  --glass-wp-base: linear-gradient(180deg, #f7f9fc 0%, #eef2f8 100%);
+  /*
+   * 彩球（5 层）：颜色、直径、边缘衰减与原实现**逐字一致**，只把球心百分比按"放大一圈"的盒子重算
+   * （盒子 `inset: -25%` ⇒ 宽高各是视口的 1.5 倍、左上角外移 25%），
+   * 于是动画 0% 时球心仍落在原来的位置：(8%→22%, 4%→19.33%) 等。
+   */
+  --glass-balls:
+    radial-gradient(30vw 30vw at 22% 19.33%, #a8e6c8 0%, rgba(168, 230, 200, 0) 70%),
+    radial-gradient(26vw 26vw at 78% 19.33%, #bcd7ff 0%, rgba(188, 215, 255, 0) 68%),
+    radial-gradient(34vw 34vw at 50% 46%, #f5c9f0 0%, rgba(245, 201, 240, 0) 72%),
+    radial-gradient(32vw 32vw at 74% 78%, #ffd8b8 0%, rgba(255, 216, 184, 0) 70%),
+    radial-gradient(28vw 28vw at 23.33% 80.67%, #d9ccff 0%, rgba(217, 204, 255, 0) 68%);
 }
 
 html.glass.dark {
@@ -56,13 +62,76 @@ html.glass #__nuxt {
   background: transparent;
 }
 
-html.glass::before {
+/* 深色：静态壁纸（本轮不动，与改前逐字一致） */
+html.glass.dark::before {
   content: '';
   position: fixed;
   inset: 0;
   z-index: -1;
   background: var(--glass-wallpaper);
   pointer-events: none;
+}
+
+/*
+ * 浅色彩球游动（2026-12-08）。
+ *
+ * 为什么不能直接动画球心：球心写死在渐变函数里（`at 8% 4%`），CSS 无法对渐变参数做动画。
+ * 所以改成"球层整体被 transform 带着走"：`inset: -25%` 放大一圈（旋转/平移时四边不露白），
+ * 球心按放大后的盒子重算 ⇒ 0% 时与原静态观感重合。
+ *
+ * 为什么不分开动每个球：CSS 只有 `::before`/`::after` 两个伪元素，而真正"每球一套动画"
+ * 需要各自独立的元素（或 `background-position` 多值动画）。这里靠**旋转**取得差异 ——
+ * 球离旋转中心远近不同，同样转角下走过的弧长与方向都不同，看上去就不是整体平移。
+ *
+ * 周期 31s、8 段不等间隔：走完一圈回到原点（无缝循环），中途幅度/方向都不重复，避免节拍感。
+ */
+html.glass:not(.dark)::before {
+  content: '';
+  position: fixed;
+  inset: -25%;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--glass-balls);
+  background-repeat: no-repeat;
+  will-change: transform;
+  animation: glass-balls-walk 31s ease-in-out infinite;
+}
+
+/* 浅色底色：铺满视口的静态一层，垫在球层下面 */
+html.glass:not(.dark)::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background: var(--glass-wp-base);
+}
+
+@keyframes glass-balls-walk {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  14% {
+    transform: translate3d(6%, -5%, 0) rotate(-5deg) scale(1.06);
+  }
+  29% {
+    transform: translate3d(-5%, 7%, 0) rotate(5deg) scale(0.96);
+  }
+  43% {
+    transform: translate3d(-8%, -6%, 0) rotate(-7deg) scale(1.09);
+  }
+  58% {
+    transform: translate3d(7%, 6%, 0) rotate(6deg) scale(0.97);
+  }
+  72% {
+    transform: translate3d(9%, -4%, 0) rotate(-3.5deg) scale(1.05);
+  }
+  86% {
+    transform: translate3d(-4%, -8%, 0) rotate(4.5deg) scale(0.95);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
 }
 
 /* Vuetify 的应用根自己有一层不透明底色，会挡住壁纸 */
@@ -163,6 +232,13 @@ html.glass .v-card .v-expansion-panel {
 }
 
 /* 尊重"减少透明效果"：系统开了这个开关就退回不透明面板，保证可读 */
+/* 系统开了"减少动态效果"⇒ 浅色彩球停在原位（静态观感与改前一致） */
+@media (prefers-reduced-motion: reduce) {
+  html.glass:not(.dark)::before {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-transparency: reduce) {
   html.glass {
     --glass-panel: rgb(var(--v-theme-surface));
