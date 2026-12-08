@@ -28,6 +28,7 @@ import {
   parseStoreOp,
   planBootstrap,
   planMergeIntoStore,
+  shouldUseKeepalive,
   type StoreOp,
 } from '~/utils/mp/localStore'
 
@@ -107,11 +108,17 @@ let writableSetItem: (key: string, value: string) => void = () => {}
 /** 写穿：本地已经生效，只把这次变更补给磁盘（失败不重试、不打扰用户） */
 function pushToDisk(op: StoreOp): void {
   try {
+    const body = JSON.stringify(op)
     void fetch(SET_PATH, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(op),
-      keepalive: true,
+      body,
+      /**
+       * 🔴 2026-12-08 真机踩到：keepalive 的请求体上限是 **64 KiB**，超了浏览器**直接拒发**
+       * （`Failed to fetch`，服务端收不到）—— 真实路径库动辄 300 KB~1.4 MB，
+       * 于是"导入成功、重启后没了"。大对象必须走普通 fetch。
+       */
+      keepalive: shouldUseKeepalive(body),
     }).catch(() => {})
   } catch {
     /* 网络层都不可用：下一次变更会再写 */

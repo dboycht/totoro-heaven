@@ -135,3 +135,14 @@ test('localStore：合并判据（缓存有、磁盘没有才补；磁盘已有�
   assert.deepEqual(planMergeIntoStore({}, { mp_new: 'x' }), { mp_new: 'x' })
   assert.deepEqual(planMergeIntoStore({ mp_a: 'disk' }, {}), {})
 })
+
+test('localStore：写穿请求体的 keepalive 上限（>60 KiB 必须走普通 fetch，否则浏览器拒发）', async () => {
+  const { shouldUseKeepalive, KEEPALIVE_MAX_BYTES } = await import('../../utils/mp/localStore.ts')
+  const ascii = 'x'
+  assert.equal(shouldUseKeepalive(ascii.repeat(KEEPALIVE_MAX_BYTES)), true, '恰好等于上限仍可 keepalive')
+  assert.equal(shouldUseKeepalive(ascii.repeat(KEEPALIVE_MAX_BYTES + 1)), false, '超一字节就不能带')
+  // 按 UTF-8 字节算：同样"字符数"的中文会 3 倍超限
+  assert.equal(shouldUseKeepalive('龙'.repeat(Math.ceil(KEEPALIVE_MAX_BYTES / 3) + 1)), false, '多字节字符按字节判断')
+  assert.equal(shouldUseKeepalive(''), true)
+  assert.equal(shouldUseKeepalive(undefined as unknown as string), false, '坏输入不冒险')
+})

@@ -23,6 +23,30 @@
 /** `store.json` 的结构版本（结构一变就 +1，读旧版本时按"能认就认、认不出就空库"处理） */
 export const STORE_VERSION = 1
 
+/**
+ * `fetch(..., { keepalive: true })` 的请求体上限：浏览器硬限 **64 KiB**，超了**直接拒发**
+ * （Chrome 抛 `TypeError: Failed to fetch`，且不会到达服务端）。
+ *
+ * 🔴 2026-12-08 实测：真实路径库 `mp_track_library_v1` 有 300 KB~1.4 MB，写穿带着 keepalive
+ * ⇒ 每次导入都只进缓存、进不了磁盘，重启后"真实路径没保存"。判据：超上限就**不带** keepalive。
+ * 留 4 KiB 余量（头/编码差异）。
+ */
+export const KEEPALIVE_MAX_BYTES = 60 * 1024
+
+/**
+ * 这次写穿能不能带 `keepalive`。
+ *
+ * 为什么还要带：页面关闭/刷新时普通 fetch 会被取消，keepalive 能把小改动送达；
+ * 但超过上限的请求浏览器**根本不发**，所以大对象（路线库）只能走普通 fetch。
+ *
+ * @param body 已序列化的请求体
+ */
+export function shouldUseKeepalive(body: string, limit = KEEPALIVE_MAX_BYTES): boolean {
+  if (typeof body !== 'string') return false
+  const bytes = typeof TextEncoder === 'function' ? new TextEncoder().encode(body).length : body.length
+  return bytes <= limit
+}
+
 /** 数据目录名（Windows `%LOCALAPPDATA%\totoro-heaven`、mac `~/Library/Application Support/totoro-heaven`） */
 export const USER_DATA_DIR_NAME = 'totoro-heaven'
 
