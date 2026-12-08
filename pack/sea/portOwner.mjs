@@ -35,6 +35,25 @@ const PROTECTED_NAMES = new Set([
   'launchd', 'kernel_task', 'windowserver', 'loginwindow', 'syslogd', 'configd',
 ])
 
+/**
+ * Windows：一条 PowerShell 查"从 from 到 to 这段端口上谁在听"，输出 `端口|PID|进程名|可执行文件路径`。
+ *
+ * ⚠️ 启动器与 Windows 探针（`pack/sea/verify-port-owner.mjs`）**共用这一份**：
+ *    探针要验的就是"打包后真会跑的那条命令"，各写一份就等于验了另一条命令。
+ * ⚠️ 先把控制台输出编码改成 UTF-8，否则中文进程名会按 OEM 码页出来变乱码。
+ */
+export function buildPsOwnerQuery(from, to) {
+  return (
+    'powershell -NoProfile -NonInteractive -Command "' +
+    '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;' +
+    `$p=${from}..${to};` +
+    'Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |' +
+    ' Where-Object { $p -contains $_.LocalPort } |' +
+    ' ForEach-Object { $x = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue;' +
+    " '{0}|{1}|{2}|{3}' -f $_.LocalPort, $_.OwningProcess, $x.ProcessName, $x.Path }\""
+  )
+}
+
 /** 这个进程是否属于"绝不代关"的一类（pid ≤ 4 一律算系统） */
 export function isProtectedOwner(app, pid) {
   const n = Number(pid)

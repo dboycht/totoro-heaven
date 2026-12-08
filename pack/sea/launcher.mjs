@@ -9,6 +9,7 @@ import * as tar from 'tar'
 import { buildBanner } from './banner.mjs'
 import {
   UNKNOWN_APP,
+  buildPsOwnerQuery,
   classifyBindError,
   filterKillable,
   formatMissingPorts,
@@ -133,15 +134,7 @@ const runCmd = (cmd, timeoutMs = 6000) =>
  */
 async function collectOwners(ports) {
   if (!ports.length) return []
-  const range = `${Math.min(...ports)}..${Math.max(...ports)}`
-  const ps =
-    'powershell -NoProfile -NonInteractive -Command "' +
-    '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;' +
-    `$p=${range};` +
-    'Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |' +
-    ' Where-Object { $p -contains $_.LocalPort } |' +
-    ' ForEach-Object { $x = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue;' +
-    " '{0}|{1}|{2}|{3}' -f $_.LocalPort, $_.OwningProcess, $x.ProcessName, $x.Path }\""
+  const ps = buildPsOwnerQuery(Math.min(...ports), Math.max(...ports))
   const rows = parsePipeRows(await runCmd(ps)).filter((r) => ports.includes(r.port))
   if (rows.length) return rows
   const listeners = parseNetstatListeners(await runCmd('netstat -ano -p tcp'), ports)

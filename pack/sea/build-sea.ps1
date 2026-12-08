@@ -41,6 +41,20 @@ if ($LASTEXITCODE -ne 0) {
     throw "[0/7-pre] release-art placeholder gate FAILED (exit $LASTEXITCODE) - formalize src/mp/releaseArt.ts first (HANDOVER section 6 step 1), then rebuild. For a readable report run: node pack/sea/check-release-art.mjs (Git Bash / pwsh)."
 }
 
+# ---- [0/7-pre2] Windows port-owner probe (2026-12-08) ----
+# The launcher is the first thing a user sees; on Windows its port report depends on
+# Get-NetTCPConnection (owner name/PID/path), netstat+tasklist (fallback) and
+# netsh excludedportrange (a reserved port range must NOT be reported as "occupied by a program",
+# which is exactly the bug users hit on 1.4.2). The probe runs the REAL commands on this machine
+# with a real listener, so a broken build fails here instead of on the user's desktop.
+# Exit 2 (= not Windows) is impossible here; any non-zero exit aborts the build.
+Write-Host '[0/7-pre2] port-owner probe (netsh / Get-NetTCPConnection / netstat)...'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+& node (Join-Path $PSScriptRoot 'verify-port-owner.mjs')
+if ($LASTEXITCODE -ne 0) {
+    throw "[0/7-pre2] port-owner probe FAILED (exit $LASTEXITCODE) - the packaged EXE would misreport port owners / reserved port ranges. For a readable report run: node pack/sea/verify-port-owner.mjs (Git Bash / pwsh)."
+}
+
 # ---- [0/7] make sure .output is a production build ----
 # Note: an ssr:false SPA build has no static public/index.html (HTML is rendered at runtime by nitro
 #       through client.manifest.mjs), so the pollution check keys off client.manifest.mjs instead.
