@@ -116,9 +116,12 @@ function persist(): void {
   }
 }
 
-/** 系统主题变化时，只有 `mode === 'system'` 才需要重画 */
+/** 系统主题变化时：只有「跟随系统」与「玻璃自动」需要重画（玻璃手动两档是固定配色） */
 function onSystemChange(): void {
-  if (mode.value === 'system') paint()
+  // ⚠️ 2026-12-08 实测（Windows 打包件）：原先只判 `mode === 'system'`，
+  //   「液态玻璃自动切换」选了之后系统变深/变浅不重画 ⇒ 要刷新页面才跟上。
+  //   判据改成"解析出来的基础模式是不是 system"，两档自动都覆盖。
+  if (baseMode(mode.value) === 'system') paint()
 }
 
 /** 切换模式（`system` 会立刻按当前系统偏好解析） */
