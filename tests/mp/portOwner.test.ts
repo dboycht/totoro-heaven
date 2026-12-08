@@ -227,6 +227,36 @@ test('portOwner：从段中起点跳过连片保留段（Hyper-V 实测 2709~330
   assert.equal(skipExcludedRanges(65535, [{ start: 65500, end: 65535 }]), 0, '越过端口上限返回 0')
 })
 
+test('launcher：混合占用关掉程序后从"窗口内第一个保留端口"起跳（不从窗口末尾）', async () => {
+  // 源码级盯判据：起点写成 `PREFERRED_PORT + 21`（窗口末尾）时，自定义端口或只保留一部分的情况下，
+  // 关程序刚释放的端口会被一起跳过 —— 用户机器 2700~2720 占 / 2709~2720 保留改成别的组合就能触发。
+  const { readFileSync } = await import('node:fs')
+  const { join, dirname } = await import('node:path')
+  const { existsSync } = await import('node:fs')
+  const { fileURLToPath } = await import('node:url')
+  let dir = dirname(fileURLToPath(import.meta.url))
+  let root = ''
+  for (let i = 0; i < 6; i++) {
+    dir = dirname(dir)
+    if (existsSync(join(dir, 'package.json')) && existsSync(join(dir, 'pack', 'sea', 'launcher.mjs'))) {
+      root = dir
+      break
+    }
+  }
+  assert.ok(root, '找不到项目根')
+  const src = readFileSync(join(root, 'pack', 'sea', 'launcher.mjs'), 'utf8')
+  assert.ok(/const reservedStart = Math\.min\(\.\.\.reserved, PREFERRED_PORT \+ 21\)/.test(src), '混合分支起点应为 min(窗口内保留端口, 窗口末尾)')
+  assert.ok(/findFreeSkippingReserved\(reservedStart, ranges\)/.test(src), '混合分支应拿 reservedStart 去跳')
+})
+
+test('launcher：到段外找端口时，保留段只影响"落在其中的起点"，不吞掉整段偏移', async () => {
+  const { skipExcludedRanges } = await importOwner()
+  const only = [{ start: 3009, end: 3108 }]
+  // 自定义 TOTORO_PORT=2700 + 窗口内只有 3009~3108 被保留：2709 已被释放 ⇒ 必须用 2709，不能跳到 3109
+  assert.equal(skipExcludedRanges(2709, only), 2709)
+  assert.equal(skipExcludedRanges(3009, only), 3109)
+})
+
 test('portOwner：被系统保留时的说明报出保留段、给命令与环境变量、不含 markdown', async () => {
   const { formatReservedNotice } = await importOwner()
   const ports = Array.from({ length: 21 }, (_v, i) => 3000 + i)

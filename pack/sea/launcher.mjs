@@ -333,12 +333,16 @@ async function pickPort() {
       /**
        * 🆕 混合情况（段里既有程序占着、又有系统保留）：关掉程序后剩下的端口仍绑不上
        * ⇒ 段内再怎么等也变不出空闲，直接跳到段外；否则会误报"关闭后端口仍被占用"。
+       *
+       * 起点取**窗口内第一个保留端口的起点**，不是窗口末尾：自定义端口或只保留一部分时，
+       * 窗口末尾会跳过已经被释放的端口（如 `TOTORO_PORT=2700`、保留段 3009~3108）；没有保留段时退回窗口末尾。
        */
       const ranges =
         process.platform === 'win32'
           ? parseExcludedRanges(await runCmd('netsh interface ipv4 show excludedportrange protocol=tcp'))
           : []
-      const outside = await findFreeSkippingReserved(PREFERRED_PORT + 21, ranges)
+      const reservedStart = Math.min(...reserved, PREFERRED_PORT + 21)
+      const outside = await findFreeSkippingReserved(reservedStart, ranges)
       if (outside) {
         console.log(`  ℹ 段内剩余端口被系统保留，本次改用段外的 ${outside}。`)
         return outside
