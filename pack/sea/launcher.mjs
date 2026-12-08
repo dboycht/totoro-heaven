@@ -9,10 +9,13 @@ import * as tar from 'tar'
 import { buildBanner } from './banner.mjs'
 import {
   UNKNOWN_APP,
+  classifyBindError,
   filterKillable,
   formatMissingPorts,
   formatOwnerLines,
+  formatReservedNotice,
   groupOwners,
+  parseExcludedRanges,
   parseNetstatListeners,
   parsePipeRows,
   parseTasklistCsv,
@@ -62,15 +65,23 @@ async function looksLikeOurApp(port) {
   }
 }
 
-/** 探测"端口是否空闲"（能绑上就是空闲；绑完立刻释放） */
-function isPortFree(port) {
+/**
+ * 探测端口：能绑上就是空闲；绑不上**把 errno 带回来**。
+ *
+ * ⚠️ 2026-12-08（用户 Windows 实测）：原先只回 true/false，于是"绑定被系统拒绝（EACCES）"
+ * 和"真被程序占用（EADDRINUSE）"混成一件事 —— 前者根本不是被占，报占用者永远是空。
+ * 判据见 `portOwner.mjs` 的 `classifyBindError`。
+ */
+function probePort(port) {
   return new Promise((resolve) => {
     const srv = net.createServer()
-    srv.once('error', () => resolve(false))
-    srv.once('listening', () => srv.close(() => resolve(true)))
+    srv.once('error', (e) => resolve({ free: false, code: String(e?.code ?? ''), message: String(e?.message ?? '') }))
+    srv.once('listening', () => srv.close(() => resolve({ free: true, code: '', message: '' })))
     srv.listen(port, '127.0.0.1')
   })
 }
+
+const isPortFree = async (port) => (await probePort(port)).free
 
 /* ===== 退场前的"最后一步"必须等子进程跑完（2026-11-22，E111）=====
  * 用户真机实测：已有一个实例在跑，再双击 EXE ⇒ 打了「已在运行」提示就退出，**浏览器没开**。
@@ -190,23 +201,87 @@ async function pickPort() {
       await openBrowserThenExit(`http://localhost:${p}/`)
     }
   }
+  /** 每个端口"为什么绑不上"（`in-use` / `reserved` / 其它），全占时用来分辨两种完全不同的情况 */
+  const blocked = new Map()
   for (let p = PREFERRED_PORT; p <= PREFERRED_PORT + 20; p++) {
-    if (await isPortFree(p)) {
+    const probe = await probePort(p)
+    if (probe.free) {
       if (p !== PREFERRED_PORT) {
         // 顺延时把"3000 上是谁"报出来 —— 用户才知道为什么这次不是 3000
-        const groups = groupOwners(await collectOwners([PREFERRED_PORT]))
-        const owner = groups.length ? `（${groups[0].app || UNKNOWN_APP}，PID ${groups[0].pid}）` : ''
-        console.log(`  ℹ 端口 ${PREFERRED_PORT} 已被其它程序占用${owner}，本次改用 ${p}。`)
+        const first = blocked.get(PREFERRED_PORT)
+        if (first?.kind === 'reserved') {
+          // 被系统保留的端口没有监听进程：这时候去报"某程序占用"是编的
+          console.log(`  ℹ 端口 ${PREFERRED_PORT} 被系统保留（不是程序占用），本次改用 ${p}。`)
+        } else {
+          const groups = groupOwners(await collectOwners([PREFERRED_PORT]))
+          const owner = groups.length ? `（${groups[0].app || UNKNOWN_APP}，PID ${groups[0].pid}）` : ''
+          console.log(`  ℹ 端口 ${PREFERRED_PORT} 已被其它程序占用${owner}，本次改用 ${p}。`)
+        }
       }
       return p
     }
+    blocked.set(p, { kind: classifyBindError(probe.code), code: probe.code })
   }
-  /** 全占：把占用者列出来，由用户决定关不关（用户 2026-12-07 口径） */
-  const ports = []
-  for (let p = PREFERRED_PORT; p <= PREFERRED_PORT + 20; p++) ports.push(p)
+
+  const ports = [...blocked.keys()]
+  const reserved = ports.filter((p) => blocked.get(p)?.kind === 'reserved')
+  const inUse = ports.filter((p) => blocked.get(p)?.kind === 'in-use')
+  const unknown = ports.filter((p) => blocked.get(p)?.kind === 'other')
+
+  /**
+   * 🆕 2026-12-08：**整段被系统保留**（Windows 排除端口段，Hyper-V / WSL2 / Docker 常见）。
+   * 判据：全都不是 EADDRINUSE，而是 EACCES —— 端口不在任何程序手里，问用户"关哪个程序"没有意义。
+   * 处理：直接跳到段外找一个能绑的端口（不弹交互），并把保留段报出来。
+   */
+  if (reserved.length && !inUse.length) {
+    const ranges =
+      process.platform === 'win32'
+        ? parseExcludedRanges(await runCmd('netsh interface ipv4 show excludedportrange protocol=tcp'))
+        : []
+    console.log(`\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都绑不上，但这不是"被程序占用"。`)
+    for (const line of formatReservedNotice({ ports, ranges })) console.log(`  ${line}`)
+    const from = Math.max(...ports) + 1
+    for (let p = from; p <= from + 200; p++) {
+      const probe = await probePort(p)
+      if (probe.free) {
+        console.log(`  ℹ 本次改用段外的 ${p}（保留段与本工具无关，不需要关任何程序）。`)
+        return p
+      }
+      /**
+       * ⚠️ 只对"真被占（EADDRINUSE）"的端口去问页面特征：
+       * 保留段里每个端口都会绑失败，若逐个 `looksLikeOurApp`（3 s 超时）会白等好几分钟。
+       * 段外也可能是本工具的上一次实例（上一轮就是这样跳出去的）⇒ 命中就开浏览器，不重复起服务。
+       */
+      if (classifyBindError(probe.code) === 'in-use' && (await looksLikeOurApp(p))) {
+        console.log(`  ℹ 检测到本工具已在 http://localhost:${p}/ 运行，直接打开浏览器（不再重复启动服务）。`)
+        await openBrowserThenExit(`http://localhost:${p}/`)
+      }
+    }
+    console.error(
+      `\n启动失败：${PREFERRED_PORT} 往后 220 个端口都不可用（保留段 + 占用）。\n` +
+        `请用环境变量指定一个空闲端口，例如：\n` +
+        `    set TOTORO_PORT=4100 && totoro-heaven.exe\n`,
+    )
+    await pauseThenExit()
+  }
+
+  /** 全占（真被程序占用）：把占用者列出来，由用户决定关不关（用户 2026-12-07 口径） */
   const groups = groupOwners(await collectOwners(ports))
   const lines = formatOwnerLines(groups)
-  console.log(`\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都被其它程序占用了。`)
+  console.log(
+    inUse.length
+      ? `\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都被其它程序占用了。`
+      : `\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都不可用（绑定失败，原因未识别）。`,
+  )
+  if (unknown.length) {
+    // 原因不明时把 errno 原样给出来（EADDRNOTAVAIL 之类），比一句"被占用"有用
+    const details = unknown.map((p) => `${p}（${blocked.get(p)?.code || '无错误码'}）`).join('、')
+    console.log(`  ℹ 绑定失败：${details}`)
+  }
+  if (reserved.length) {
+    // 混合情况：既有程序占着的，也有被系统保留的 —— 后者不该出现在"占用者"里
+    console.log(`  ℹ 其中 ${reserved.join('、')} 是被系统保留的（没有监听进程，关不掉也不用关）。`)
+  }
   if (lines.length) {
     console.log('\n占用这些端口的程序：')
     for (const line of lines) console.log(`  ${line}`)

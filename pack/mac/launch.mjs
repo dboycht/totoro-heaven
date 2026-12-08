@@ -35,9 +35,11 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { buildBanner } from '../sea/banner.mjs'
 import {
   UNKNOWN_APP,
+  classifyBindError,
   filterKillable,
   formatMissingPorts,
   formatOwnerLines,
+  formatReservedNotice,
   groupOwners,
   parseLsofBlocks,
 } from '../sea/portOwner.mjs'
@@ -74,15 +76,20 @@ async function looksLikeOurApp(port) {
   }
 }
 
-/** 探测"端口是否空闲"（能绑上就是空闲；绑完立刻释放） */
-function isPortFree(port) {
+/**
+ * 探测端口：能绑上就是空闲；绑不上**把 errno 带回来**（见 `portOwner.mjs` 的 `classifyBindError`）。
+ * 判据同 Windows 侧：EACCES 是"绑不上"（mac 上通常是 <1024 的特权端口），不是"被程序占用"。
+ */
+function probePort(port) {
   return new Promise((resolve) => {
     const srv = net.createServer()
-    srv.once('error', () => resolve(false))
-    srv.once('listening', () => srv.close(() => resolve(true)))
+    srv.once('error', (e) => resolve({ free: false, code: String(e?.code ?? '') }))
+    srv.once('listening', () => srv.close(() => resolve({ free: true, code: '' })))
     srv.listen(port, '127.0.0.1')
   })
 }
+
+const isPortFree = async (port) => (await probePort(port)).free
 
 /* ===== 退场前的"最后一步"必须等子进程跑完（E111 语义，见 launcher.mjs 同名助手）===== */
 
@@ -190,23 +197,64 @@ async function pickPort() {
       await openBrowserThenExit(`http://localhost:${p}/`)
     }
   }
+  /** 每个端口"为什么绑不上"（`in-use` / `reserved` / 其它），全占时用来分辨两种完全不同的情况 */
+  const blocked = new Map()
   for (let p = PREFERRED_PORT; p <= PREFERRED_PORT + 20; p++) {
-    if (await isPortFree(p)) {
+    const probe = await probePort(p)
+    if (probe.free) {
       if (p !== PREFERRED_PORT) {
         // 顺延时把"3000 上是谁"报出来 —— 用户才知道为什么这次不是 3000
-        const groups = groupOwners(await collectOwners([PREFERRED_PORT]))
-        const owner = groups.length ? `（${groups[0].app || UNKNOWN_APP}，PID ${groups[0].pid}）` : ''
-        console.log(`  ℹ 端口 ${PREFERRED_PORT} 已被其它程序占用${owner}，本次改用 ${p}。`)
+        if (blocked.get(PREFERRED_PORT)?.kind === 'reserved') {
+          console.log(`  ℹ 端口 ${PREFERRED_PORT} 绑不上（被系统保留 / 需要更高权限），本次改用 ${p}。`)
+        } else {
+          const groups = groupOwners(await collectOwners([PREFERRED_PORT]))
+          const owner = groups.length ? `（${groups[0].app || UNKNOWN_APP}，PID ${groups[0].pid}）` : ''
+          console.log(`  ℹ 端口 ${PREFERRED_PORT} 已被其它程序占用${owner}，本次改用 ${p}。`)
+        }
       }
       return p
     }
+    blocked.set(p, { kind: classifyBindError(probe.code), code: probe.code })
   }
-  /** 全占：把占用者列出来，由用户决定关不关（用户 2026-12-07 口径） */
-  const ports = []
-  for (let p = PREFERRED_PORT; p <= PREFERRED_PORT + 20; p++) ports.push(p)
+
+  const ports = [...blocked.keys()]
+  const reserved = ports.filter((p) => blocked.get(p)?.kind === 'reserved')
+  const inUse = ports.filter((p) => blocked.get(p)?.kind === 'in-use')
+
+  /** 整段都"绑不上"（不是被占）：报清楚并按段外逃逸（与 Windows 侧同一判据） */
+  if (reserved.length && !inUse.length) {
+    console.log(`\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都绑不上，但这不是"被程序占用"。`)
+    for (const line of formatReservedNotice({ ports, ranges: [], platform: process.platform })) {
+      console.log(`  ${line}`)
+    }
+    const from = Math.max(...ports) + 1
+    for (let p = from; p <= from + 200; p++) {
+      const probe = await probePort(p)
+      if (probe.free) {
+        console.log(`  ℹ 本次改用段外的 ${p}（与占用无关，不需要关任何程序）。`)
+        return p
+      }
+      // 只对真被占的端口问页面特征（段外可能是本工具的上一次实例）
+      if (classifyBindError(probe.code) === 'in-use' && (await looksLikeOurApp(p))) {
+        console.log(`  ℹ 检测到本工具已在 http://localhost:${p}/ 运行，直接打开浏览器（不再重复启动服务）。`)
+        await openBrowserThenExit(`http://localhost:${p}/`)
+      }
+    }
+    console.error(
+      `\n启动失败：${PREFERRED_PORT} 往后 220 个端口都不可用。\n` +
+        `请用环境变量指定一个空闲端口，例如：\n` +
+        `    TOTORO_PORT=4100 ./totoro-heaven\n`,
+    )
+    await pauseThenExit()
+  }
+
+  /** 全占（真被程序占用）：把占用者列出来，由用户决定关不关（用户 2026-12-07 口径） */
   const groups = groupOwners(await collectOwners(ports))
   const lines = formatOwnerLines(groups)
   console.log(`\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都被其它程序占用了。`)
+  if (reserved.length) {
+    console.log(`  ℹ 其中 ${reserved.join('、')} 是绑不上的（被系统保留 / 需要更高权限），不是被程序占用。`)
+  }
   if (lines.length) {
     console.log('\n占用这些端口的程序：')
     for (const line of lines) console.log(`  ${line}`)

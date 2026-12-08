@@ -160,6 +160,116 @@ export function formatMissingPorts(ports) {
   return `端口 ${list.join('、')} ← 占用者读不到（可能需要管理员权限；可用 netstat / lsof 手动查）`
 }
 
+/* ===== 2026-12-08：区分「真被程序占」与「被系统保留」（Windows 排除端口段）=====
+ *
+ * 现场（用户 Windows 实测，1.4.2）：3000~3020 全报"被占用"，而且**一个占用者也读不到**
+ * —— netstat 里这段端口根本没有 LISTENING 行。真相不是"21 个程序占着"，而是
+ * **绑定失败却不是 EADDRINUSE**：Windows 上启用 Hyper-V / WSL2 / Docker 后会保留若干端口段
+ * （`netsh int ipv4 show excludedportrange protocol=tcp` 可查），bind 这类端口返回 EACCES。
+ * 旧代码把它一并当"被占用"，于是 ① 报不出占用者（本来就没有）② 提示去关程序（无从关起）。
+ */
+
+/**
+ * 绑定失败的 errno 归类：
+ *   · `in-use`    真被别的 socket 占着（EADDRINUSE）—— 该报占用者、该问用户要不要关；
+ *   · `reserved`  绑定被系统拒绝（EACCES / EPERM）—— 端口不在任何程序手里，是**保留段**；
+ *   · `other`     其它（ENOTFOUND 之类），单独说，不冒充"被占用"。
+ */
+export function classifyBindError(code) {
+  const c = String(code ?? '').trim().toUpperCase()
+  if (c === 'EADDRINUSE') return 'in-use'
+  if (c === 'EACCES' || c === 'EPERM' || c === 'WSAEACCES') return 'reserved'
+  return 'other'
+}
+
+/**
+ * 解析 `netsh interface ipv4 show excludedportrange protocol=tcp` 的表格。
+ * 输出形如（表头 + 若干 `起始  结束` 行 + 末尾 `* - 管理的端口排除`）：
+ *      协议 tcp 端口排除范围
+ *      ----------  --------
+ *            3000        3099
+ * 只认"两个整数独占一行"的行；其余（表头、分隔线、说明）一律跳过，坏行绝不抛。
+ */
+export function parseExcludedRanges(text) {
+  const out = []
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const m = /^\s*(\d{1,5})\s+(\d{1,5})\s*$/.exec(raw)
+    if (!m) continue
+    const start = Number(m[1])
+    const end = Number(m[2])
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start <= 0 || end < start) continue
+    out.push({ start, end })
+  }
+  return out.sort((a, b) => a.start - b.start || a.end - b.end)
+}
+
+/** 端口落在哪个保留段里（都没命中返回 null）
+ * @param {number} port
+ * @param {{ start: number, end: number }[]} ranges
+ */
+export function findExcludedRange(port, ranges) {
+  const p = Number(port)
+  if (!Number.isInteger(p)) return null
+  for (const r of ranges ?? []) {
+    if (p >= r.start && p <= r.end) return r
+  }
+  return null
+}
+
+/**
+ * 用户可见的「端口被系统保留」说明。**不含 markdown 标记**。
+ * 命中真实保留段时把段报出来（用户才知道是 Hyper-V 那类东西，而不是自己装了什么软件）；
+ * 没读到（netsh 要权限 / 非 Windows）时给命令让用户自查，不说"可能就是"。
+ */
+/**
+ * 端口清单的用户可见写法：少就直接列，多了用 `3000~3020` 概览（21 个端口逐个列一行太吵，
+ * 用户在 Windows 上看到的第一版正是这样 —— 一整行长串数字，重点全被淹了）。
+ */
+export function summarizePorts(ports) {
+  const list = (ports ?? []).map(Number).filter((p) => Number.isInteger(p) && p > 0).sort((a, b) => a - b)
+  if (!list.length) return ''
+  if (list.length <= 4) return list.join('、')
+  const contiguous = list.every((p, i) => i === 0 || p === list[i - 1] + 1)
+  return contiguous ? `${list[0]}~${list[list.length - 1]}` : `${list[0]} 起共 ${list.length} 个端口`
+}
+
+/**
+ * @param {{ ports?: number[], ranges?: { start: number, end: number }[], envName?: string, platform?: string }} [options]
+ */
+export function formatReservedNotice({ ports, ranges, envName = 'TOTORO_PORT', platform = 'win32' } = {}) {
+  const list = (ports ?? []).filter((p) => Number.isInteger(Number(p)))
+  if (!list.length) return []
+  const win = platform === 'win32'
+  const hit = new Map()
+  for (const p of list) {
+    const r = findExcludedRange(p, ranges)
+    if (r) hit.set(`${r.start}-${r.end}`, r)
+  }
+  const lines = [`端口 ${summarizePorts(list)} 绑不上，但没有任何程序在监听它们 —— 这些端口被系统保留（排除）了。`]
+  if (hit.size) {
+    const spans = [...hit.values()].map((r) => `${r.start}-${r.end}`)
+    lines.push(`本机保留段：${spans.join('、')}（TCP）。启用 Hyper-V / WSL2 / Docker 后 Windows 会这样占掉一片端口。`)
+  } else if (win) {
+    lines.push('判定依据：绑定被拒（EACCES），而 netstat 里这段端口没有 LISTENING 记录。')
+    lines.push('自查保留段：netsh interface ipv4 show excludedportrange protocol=tcp')
+  } else {
+    lines.push('判定依据：绑定被拒（EACCES），而这段时间里没有任何进程在监听。')
+    lines.push('本机若指定的端口低于 1024，那是"需要管理员权限"的端口；换到 1024 以上即可。')
+  }
+  lines.push(
+    win
+      ? `处理：换一个段外的端口启动，例如  set ${envName}=4100 && totoro-heaven.exe`
+      : `处理：换一个段外的端口启动，例如  ${envName}=4100 ./totoro-heaven`,
+  )
+  lines.push(
+    win
+      ? '（保留段是动态分配的，重启系统后可能变；与本工具无关，不需要关任何程序。）'
+      : '（与本工具无关，不需要关任何程序。）',
+  )
+  return lines
+}
+
+
 /** 可代关的那一部分（系统进程 / 启动器自己 / 父进程都排除） */
 export function filterKillable(groups, { selfPid = 0, parentPid = 0 } = {}) {
   return (groups ?? []).filter(

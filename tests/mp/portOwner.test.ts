@@ -158,3 +158,93 @@ test('portOwner：系统进程 / 启动器自己 / 父进程不能代关，其�
     [1234],
   )
 })
+
+/* ===== 2026-12-08：区分"真被程序占"与"被系统保留" =====
+ * 现场（用户 Windows 实测）：3000~3020 全报被占用、却一个占用者也读不到 —— 因为 bind 返回的是
+ * EACCES（Windows 排除端口段，Hyper-V/WSL2/Docker 常见），不是 EADDRINUSE。旧代码把两者混为一谈。
+ */
+
+test('portOwner：绑定失败的 errno 归类（EACCES 是"被保留"，不是"被占用"）', async () => {
+  const { classifyBindError } = await importOwner()
+  assert.equal(classifyBindError('EADDRINUSE'), 'in-use')
+  assert.equal(classifyBindError('eaddrinuse'), 'in-use')
+  assert.equal(classifyBindError('EACCES'), 'reserved')
+  assert.equal(classifyBindError('EPERM'), 'reserved')
+  assert.equal(classifyBindError('WSAEACCES'), 'reserved')
+  assert.equal(classifyBindError(''), 'other')
+  assert.equal(classifyBindError('ENOTFOUND'), 'other')
+  assert.equal(classifyBindError(undefined), 'other')
+})
+
+test('portOwner：netsh 排除端口段能解析（表头/分隔线/说明行一律跳过）', async () => {
+  const { parseExcludedRanges } = await importOwner()
+  const text = [
+    '',
+    '协议 tcp 端口排除范围',
+    '',
+    '起始端口          结束端口',
+    '=========    =========',
+    '      3000         3099',
+    '      5000         5000',
+    '  1234   2345',
+    '',
+    '* - 管理的端口排除。',
+    '      abc    def',
+  ].join('\r\n')
+  assert.deepEqual(parseExcludedRanges(text), [
+    { start: 1234, end: 2345 },
+    { start: 3000, end: 3099 },
+    { start: 5000, end: 5000 },
+  ])
+  assert.deepEqual(parseExcludedRanges(''), [])
+  assert.deepEqual(parseExcludedRanges('没有表格'), [])
+})
+
+test('portOwner：端口是否落在保留段里（端点算在内，段间空隙不算）', async () => {
+  const { findExcludedRange } = await importOwner()
+  const ranges = [{ start: 3000, end: 3020 }, { start: 5000, end: 5099 }]
+  assert.deepEqual(findExcludedRange(3000, ranges), { start: 3000, end: 3020 })
+  assert.deepEqual(findExcludedRange(3020, ranges), { start: 3000, end: 3020 })
+  assert.equal(findExcludedRange(3021, ranges), null)
+  assert.equal(findExcludedRange(4000, ranges), null)
+  assert.equal(findExcludedRange(3000, []), null)
+  assert.equal(findExcludedRange(Number.NaN, ranges), null)
+})
+
+test('portOwner：被系统保留时的说明报出保留段、给命令与环境变量、不含 markdown', async () => {
+  const { formatReservedNotice } = await importOwner()
+  const ports = Array.from({ length: 21 }, (_v, i) => 3000 + i)
+
+  const withRanges = formatReservedNotice({ ports, ranges: [{ start: 3000, end: 3099 }] })
+  const joined = withRanges.join('\n')
+  assert.ok(joined.includes('3000~3020'), `端口多了应概览成段：${joined}`)
+  assert.ok(joined.includes('本机保留段：3000-3099'), `没报保留段：${joined}`)
+  assert.ok(joined.includes('TOTORO_PORT'), '没给换端口的办法')
+  assert.ok(!joined.includes('**') && !joined.includes('`'), '终端文本里出现了 markdown 标记')
+
+  const withoutRanges = formatReservedNotice({ ports }).join('\n')
+  assert.ok(withoutRanges.includes('netsh interface ipv4 show excludedportrange protocol=tcp'), '读不到保留段时没给自查命令')
+  assert.ok(!withoutRanges.includes('本机保留段'), '没读到就不该编造保留段')
+
+  // 少数端口仍逐个列（用户要能直接照着敲）
+  assert.ok(formatReservedNotice({ ports: [3000] }).join('\n').includes('端口 3000 绑不上'))
+  assert.ok(formatReservedNotice({ ports: [3000, 3001, 4000, 4100, 4200] }).join('\n').includes('3000 起共 5 个端口'))
+  assert.deepEqual(formatReservedNotice({ ports: [] }), [])
+})
+
+test('portOwner：真实绑定一个特权端口拿到的确实是 EACCES（非 root 时）', async (t) => {
+  const { classifyBindError } = await importOwner()
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    t.skip('root 下特权端口能直接绑，测不了 EACCES')
+    return
+  }
+  const net = await import('node:net')
+  const code = await new Promise((resolve) => {
+    const srv = net.createServer()
+    srv.once('error', (e) => resolve(String((e as NodeJS.ErrnoException).code ?? '')))
+    srv.once('listening', () => srv.close(() => resolve('')))
+    srv.listen(80, '127.0.0.1')
+  })
+  assert.equal(code, 'EACCES', `特权端口的 errno 不是 EACCES（拿到 ${code}），归类逻辑的前提不成立`)
+  assert.equal(classifyBindError(code), 'reserved')
+})
