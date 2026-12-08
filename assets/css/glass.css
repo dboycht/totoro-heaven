@@ -11,3 +11,18 @@
 :root {
   --glass-surface: #121212;
 }
+
+/*
+ * 顶栏玻璃按钮的"当前项"底色（`components/glass-nav/nav.tsx` 用 `bg-[var(--glass-nav-active)]`）。
+ * 取 Vuetify 的两档 primary（`plugins/vuetify.ts`）：浅色 #2E7D32、深色 #4CAF50 ——
+ * 两处若改色，这里要跟着改（玻璃按钮读不到 Vuetify 的运行时主题变量）。
+ */
+:root,
+[data-theme='light'] {
+  --glass-nav-active: #2e7d32;
+}
+
+[data-theme='dark'],
+.dark {
+  --glass-nav-active: #4caf50;
+}

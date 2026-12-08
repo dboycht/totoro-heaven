@@ -7,26 +7,16 @@
         <span class="text-caption text-medium-emphasis">Totoro Heaven · 阳光跑助手</span>
       </v-app-bar-title>
 
-      <v-btn to="/app" variant="text" prepend-icon="mdi-home-outline" class="text-none">工作台</v-btn>
-      <!-- 2026-09-20（用户要求）：阳光跑 / 自由跑 合并成一个「跑步」分组，
-           组内两个小标签各有独立 URL（`/runs/sunrun`、`/runs/freerun`），
-           旧地址 `/run`、`/freerun` 保留为跳转 ⇒ 旧书签不失效。 -->
-      <v-btn to="/runs" variant="text" prepend-icon="mdi-run-fast" class="text-none">跑步</v-btn>
-      <!-- 早操签到：**常驻显示**（用户 2026-09-18 明确要求）。
-           页面自身会按服务端返回区分"需要签到 / 本学校无需签到"，所以不需要靠导航项隐藏来避嫌；
-           常驻的好处是需要签到的大一同学**一眼就能看到这个入口**（不必先读一次真实数据才现身）。 -->
-      <v-btn to="/morning-sign" variant="text" prepend-icon="mdi-clock-check-outline" class="text-none">
-        早操签到
-      </v-btn>
-      <!-- 2026-09-20 分组重构（用户要求）：原来 跑道编辑/签到区域/记录/日志 是 4 个平级入口，
-           现在收成 2 个分组，组内小标签各自有独立 URL（`/field/...`、`/data/...`）。
-           旧的 4 个路由仍保留（重定向到新位置），所以旧书签不会失效。 -->
-      <v-btn to="/field" variant="text" prepend-icon="mdi-map-marker-radius" class="text-none">我的场地</v-btn>
-      <v-btn to="/data" variant="text" prepend-icon="mdi-database-outline" class="text-none">数据</v-btn>
-      <v-btn to="/version-info" variant="text" prepend-icon="mdi-image-multiple-outline" class="text-none">版本</v-btn>
-      <!-- 鸣谢（2026-09-25 用户要求接进正式软件）：以前只能按 `/credits` 直连访问，现在给一个顶栏入口。
-           页面本身是整屏的"片尾式"名单（彩带 + 缓慢滚动 / 放得下就全显），组件 `components/CreditsView.vue` 未改。 -->
-      <v-btn to="/credits" variant="text" prepend-icon="mdi-heart-outline" class="text-none">鸣谢</v-btn>
+      <!-- 顶栏 7 个入口（2026-12-08 起改用上游玻璃库的 `Button`，见 `components/glass-nav/nav.tsx`）。
+           下面几条"为什么这么分组"的约定原样保留 —— 它们约束的是条目本身，与按钮长什么样无关：
+             · 跑步：2026-09-20 起把「阳光跑 / 自由跑」并成一个分组，组内小标签各有独立 URL
+               （`/runs/sunrun`、`/runs/freerun`）；旧地址 `/run`、`/freerun` 保留为跳转 ⇒ 旧书签不失效。
+             · 早操签到：**常驻显示**（用户 2026-09-18 明确要求）—— 页面自身按服务端返回区分
+               "需要签到 / 本学校无需签到"，不需要靠隐藏导航项避嫌；常驻让大一同学一眼就看到入口。
+             · 我的场地 / 数据：2026-09-20 由 4 个平级入口（跑道编辑 / 签到区域 / 记录 / 日志）收成 2 个分组，
+               组内小标签各自有独立 URL（`/field/...`、`/data/...`），旧的 4 个路由仍保留跳转 ⇒ 旧书签不失效。
+             · 鸣谢：2026-09-25 接进正式软件（以前只能直连 `/credits`）；页面是整屏"片尾式"名单。 -->
+      <GlassNavButtons :items="navItems" :active="activeNav" @go="goNav" />
       <v-spacer />
 
       <!-- 🆕 2026-11-24（演示模式补齐）：演示态常驻标记 —— 之前只有跑步页有一枚 chip，
@@ -76,6 +66,7 @@
 
 <script setup lang="ts">
 import { useMpSession } from '~/composables/useMpSession'
+import type { GlassNavItem } from '~/components/glass-nav/nav'
 
 // 1.1.x 起唯一后端为微信小程序（wxxcx.xtotoro.com），会话由 mp_session 承载
 const { isLoggedIn, session } = useMpSession()
@@ -83,6 +74,36 @@ const { isLoggedIn, session } = useMpSession()
 const { demoMode } = useMpDemo()
 const { logoutAndClearSession } = useMpReal()
 const showSnackbar = useNotice()
+
+/**
+ * 顶栏导航（2026-12-08 用户要求改用上游玻璃库的 `Button`）。
+ *
+ * 条目在这里一处定义：React 岛只负责画玻璃与回报点击（见 `components/glass-nav/nav.tsx`）。
+ * `active` 用**最长前缀命中**判定 —— 分组页（`/runs/...`、`/data/...`）下小标签切换时，
+ * 顶栏仍应停在所属分组上（与原先 `v-btn to=` 的 active 观感一致）。
+ */
+const router = useRouter()
+const route = useRoute()
+const navItems: GlassNavItem[] = [
+  { to: '/app', label: '工作台', icon: 'home' },
+  { to: '/runs', label: '跑步', icon: 'run' },
+  { to: '/morning-sign', label: '早操签到', icon: 'morning' },
+  { to: '/field', label: '我的场地', icon: 'field' },
+  { to: '/data', label: '数据', icon: 'data' },
+  { to: '/version-info', label: '版本', icon: 'version' },
+  { to: '/credits', label: '鸣谢', icon: 'credits' },
+]
+const activeNav = computed(() => {
+  const path = route.path
+  let hit = ''
+  for (const item of navItems) {
+    if ((path === item.to || path.startsWith(`${item.to}/`)) && item.to.length > hit.length) hit = item.to
+  }
+  return hit
+})
+function goNav(to: string): void {
+  void router.push(to)
+}
 
 /**
  * 早操签到导航项已改为**常驻显示**（用户 2026-09-18 要求）⇒ 这里**不再做自动探测**。

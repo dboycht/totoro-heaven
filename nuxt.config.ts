@@ -1,5 +1,40 @@
 import { defineNuxtConfig } from 'nuxt/config'
-import react from '@vitejs/plugin-react'
+import { transform as esbuildTransform } from 'esbuild'
+
+/**
+ * React 的 `.tsx` 由**这个插件**编译（2026-12-08）。
+ *
+ * 背景：Nuxt 默认注册 `@vitejs/plugin-vue-jsx`，默认 include 是 `/\.[jt]sx$/` ⇒ 所有 `.tsx` 归它，
+ * 玻璃库（React）会被编译成 Vue 的 VNode，React 渲染时抛
+ * `Objects are not valid as a React child (found: object with keys {__v_isVNode, ...})`。
+ * 把它排除（`vite.vueJsx`）之后仍不行：`.nuxt/tsconfig.json` 是 `jsx: preserve`（Nuxt 把 JSX 交给 Vue 插件），
+ * Vite 内置的 esbuild 于是**原样留下 JSX** ⇒ 导入分析报 `invalid JS syntax`。
+ *
+ * 所以：`enforce: 'pre'` 抢在 Vue 的 JSX 插件之前，用 esbuild 把 React 侧 `.tsx`（玻璃库 + 玻璃岛）
+ * 直接编译成 JS（automatic 运行时、含类型擦除），后面谁都不必再管 JSX。
+ * 判据：`curl 'http://127.0.0.1:3000/_nuxt/components/glass-nav/nav.tsx' | head -2`
+ * 必须是 `react/jsx-runtime`；出现 `createVNode ... from "vue"` 就是本插件没生效。
+ */
+const REACT_TSX = /(?:^|\/)(?:glass\/liquid-glass|glass|components\/glass-nav)\//
+
+function reactTsxPlugin() {
+  return {
+    name: 'totoro-react-tsx',
+    enforce: 'pre' as const,
+    async transform(code: string, id: string) {
+      const file = id.split('?')[0] ?? ''
+      if (!file.endsWith('.tsx') || !REACT_TSX.test(file)) return null
+      const out = await esbuildTransform(code, {
+        loader: 'tsx',
+        jsx: 'automatic',
+        target: 'es2022',
+        sourcemap: true,
+        sourcefile: file,
+      })
+      return { code: out.code, map: out.js }
+    },
+  }
+}
 
 export default defineNuxtConfig({
   // ⚠️ 2026-09-17 修正（vue-tsc 查出后**再更正**）：原先写在**根级**的 `compatibilityDate` 让 typecheck 失败
@@ -69,7 +104,13 @@ export default defineNuxtConfig({
      * ⚠️ 当前没有任何页面引用玻璃库 ⇒ 这个插件命中 0 个模块，客户端产物与装它之前一致
      * （判据见 `glass/README.md`：`grep -rl react-dom .output/public` 必须无输出）。
      */
-    plugins: [react()],
+    /** React 侧 `.tsx` 的编译器（见文件顶部 `reactTsxPlugin` 的长注释） */
+    plugins: [reactTsxPlugin()],
+
+    /** Vue 的 JSX 插件不碰 React 的文件（双保险；`plugins` 里的 pre 插件已先编译掉 JSX） */
+    vueJsx: {
+      exclude: [/glass\/liquid-glass/, /components\/glass-nav/],
+    },
     server: {
       watch: {
         ignored: ['**/_mp-analyze/**', '**/.mp-test-build/**'],
