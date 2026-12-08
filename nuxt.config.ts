@@ -44,6 +44,20 @@ export default defineNuxtConfig({
     port: 3000,
     host: '127.0.0.1',
   },
+  /**
+   * 🆕 玻璃库（`glass/`）的 Tailwind：只在这里注册插件，**不放根级 `postcss.config.cjs`**
+   * （Nuxt 明确不支持那个文件：`Using postcss.config.cjs is not supported together with Nuxt`，
+   *   写在那里等于没装 —— Tailwind 根本不会跑，将来接进页面会得到一堆没样式的组件）。
+   *
+   * 无害的判据：Vuetify 与 `assets/css/main.css` 里没有 `@tailwind` 指令 ⇒ Tailwind 原样放过，
+   * 不改写一个字节；只有 `assets/css/glass.css`（目前没被任何页面 import）会被处理。
+   * 不加 autoprefixer：项目本来没跑过它，加了会让现有 CSS 多出厂商前缀。
+   */
+  postcss: {
+    plugins: {
+      tailwindcss: {},
+    },
+  },
   vite: {
     /**
      * 🆕 玻璃库（`glass/`）要用 `.tsx`：React 的 JSX 编译只作用于 `glass/**` 与将来引用它的文件，
