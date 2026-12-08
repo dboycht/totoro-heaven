@@ -1,0 +1,13 @@
+/**
+ * 玻璃库专用样式：只有 Tailwind 的 utilities 层（无 preflight、无 base）。
+ *
+ * ⚠️ **本文件目前没有被任何页面 import**（也不在 `nuxt.config.ts` 的 `css` 数组里）——
+ * 这是刻意的：玻璃库只是装进来的基础库，应用仍然只用 Vuetify，运行时不多加载一个字节。
+ * 第一次用玻璃时，在那一页 `import '~/assets/css/glass.css'`（Vite 会按需把它切成独立 CSS）。
+ */
+@tailwind utilities;
+
+/* 引擎在"背后什么都没有"的地方读它当作表面色（上游 `src/styles.css` 的同名变量）。 */
+:root {
+  --glass-surface: #121212;
+}

@@ -1,4 +1,5 @@
 import { defineNuxtConfig } from 'nuxt/config'
+import react from '@vitejs/plugin-react'
 
 export default defineNuxtConfig({
   // ⚠️ 2026-09-17 修正（vue-tsc 查出后**再更正**）：原先写在**根级**的 `compatibilityDate` 让 typecheck 失败
@@ -44,6 +45,14 @@ export default defineNuxtConfig({
     host: '127.0.0.1',
   },
   vite: {
+    /**
+     * 🆕 玻璃库（`glass/`）要用 `.tsx`：React 的 JSX 编译只作用于 `glass/**` 与将来引用它的文件，
+     * Vue SFC 与现有 .ts 不经过它。
+     *
+     * ⚠️ 当前没有任何页面引用玻璃库 ⇒ 这个插件命中 0 个模块，客户端产物与装它之前一致
+     * （判据见 `glass/README.md`：`grep -rl react-dom .output/public` 必须无输出）。
+     */
+    plugins: [react()],
     server: {
       watch: {
         ignored: ['**/_mp-analyze/**', '**/.mp-test-build/**'],

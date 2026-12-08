@@ -15,5 +15,7 @@
     }
   },
   "include": ["./**/*", ".nuxt/nuxt.d.ts"],
-  "exclude": ["_mp-analyze", "dist", "node_modules", ".output", ".mp-test-build"]
+  "//6": "glass/ 是**逐字拷贝**的上游 React 库（MIT），当前零引用；不纳入 typecheck 根集合以免拖慢/误报。",
+  "//7": "注意 exclude 只影响「从哪些文件开始扫」：真正 import 它时，被引用的文件照样会被检查。",
+  "exclude": ["_mp-analyze", "dist", "node_modules", ".output", ".mp-test-build", "glass"]
 }
