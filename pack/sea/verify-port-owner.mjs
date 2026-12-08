@@ -145,12 +145,15 @@ check('tasklist 能补出进程名', fallback.some((r) => r.pid === listener.pro
 console.log('\n[E] 用户可见文案')
 const groups = groupOwners(fallback.filter((r) => r.pid === listener.proc.pid))
 const ownerLines = formatOwnerLines(groups)
-check('占用者行带端口 / 进程名 / PID', /端口 \d+ ← node（PID \d+）/.test(ownerLines[0] ?? ''), ownerLines[0] ?? '')
+// tasklist 给的是 `node.exe`、PowerShell 给的是 `node` —— 两条来路都算对，别把 `.exe` 当红
+check('占用者行带端口 / 进程名 / PID', /端口 \d+ ← node(?:\.exe)?（PID \d+）/.test(ownerLines[0] ?? ''), ownerLines[0] ?? '')
 check('占用者行没有 markdown 标记', ownerLines.every((l) => !l.includes('**') && !l.includes('`')))
-const reservedText = formatReservedNotice({ ports: [3000, 3001], ranges }).join('\n')
+// 用「真被保留的那个端口」组文案：机器上的保留段不一定从 3000 起（实测 3000 落在第 3 段）
+const shownPort = ranges.length ? ranges[0].start : 3000
+const reservedText = formatReservedNotice({ ports: [shownPort], ranges }).join('\n')
 check('保留说明不带 markdown', !reservedText.includes('**') && !reservedText.includes('`'))
 check('保留说明给了换端口的办法', reservedText.includes('TOTORO_PORT'))
-if (ranges.length) check('保留说明报出真实保留段', reservedText.includes(`${ranges[0].start}-${ranges[0].end}`), ranges[0] && `${ranges[0].start}-${ranges[0].end}`)
+if (ranges.length) check('保留说明报出真实保留段', reservedText.includes(`${ranges[0].start}-${ranges[0].end}`), `${ranges[0].start}-${ranges[0].end}`)
 
 listener.proc.kill()
 await sleep(500)

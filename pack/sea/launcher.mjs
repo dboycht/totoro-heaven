@@ -20,6 +20,7 @@ import {
   parseNetstatListeners,
   parsePipeRows,
   parseTasklistCsv,
+  skipExcludedRanges,
 } from './portOwner.mjs'
 
 const RUNTIME_DIR = path.join(os.tmpdir(), 'totoro-heaven-runtime')
@@ -151,6 +152,40 @@ async function firstFreePort() {
   return 0
 }
 
+/**
+ * 从 `start` 起找一个能绑的端口，**整段系统保留区直接跳过**。
+ *
+ * 实测（2026-12-08，用户机器）：Hyper-V 把 2709~3308 连成一片保留段，
+ * 原先"从段尾往后试 200 个端口"全落在里头 ⇒ 报出保留段后仍然启动失败。
+ * 保留段里的端口没有监听者，逐个 bind 只是白等，所以按段尾跳（`skipExcludedRanges`）。
+ * 仍然最多试 200 个**非保留**端口，避免在异常机器上空转。
+ */
+async function findFreeSkippingReserved(start, ranges) {
+  let p = start
+  let tried = 0
+  while (p > 0 && p < 65536 && tried < 200) {
+    const skipped = skipExcludedRanges(p, ranges)
+    if (skipped !== p) {
+      p = skipped
+      continue
+    }
+    tried++
+    const probe = await probePort(p)
+    if (probe.free) return p
+    /**
+     * ⚠️ 只对"真被占（EADDRINUSE）"的端口去问页面特征：
+     * 保留段里每个端口都会绑失败，若逐个 `looksLikeOurApp`（3 s 超时）会白等好几分钟。
+     * 段外也可能是本工具的上一次实例（上一轮就是这样跳出去的）⇒ 命中就开浏览器，不重复起服务。
+     */
+    if (classifyBindError(probe.code) === 'in-use' && (await looksLikeOurApp(p))) {
+      console.log(`  ℹ 检测到本工具已在 http://localhost:${p}/ 运行，直接打开浏览器（不再重复启动服务）。`)
+      await openBrowserThenExit(`http://localhost:${p}/`)
+    }
+    p++
+  }
+  return 0
+}
+
 /** 问一句 y/N（非 TTY 一律当 N：脚本/探针不许被挂住，更不许代关） */
 async function askYesNo(question) {
   if (!process.stdin.isTTY) return false
@@ -234,24 +269,18 @@ async function pickPort() {
     console.log(`\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都绑不上，但这不是"被程序占用"。`)
     for (const line of formatReservedNotice({ ports, ranges })) console.log(`  ${line}`)
     const from = Math.max(...ports) + 1
-    for (let p = from; p <= from + 200; p++) {
-      const probe = await probePort(p)
-      if (probe.free) {
-        console.log(`  ℹ 本次改用段外的 ${p}（保留段与本工具无关，不需要关任何程序）。`)
-        return p
-      }
-      /**
-       * ⚠️ 只对"真被占（EADDRINUSE）"的端口去问页面特征：
-       * 保留段里每个端口都会绑失败，若逐个 `looksLikeOurApp`（3 s 超时）会白等好几分钟。
-       * 段外也可能是本工具的上一次实例（上一轮就是这样跳出去的）⇒ 命中就开浏览器，不重复起服务。
-       */
-      if (classifyBindError(probe.code) === 'in-use' && (await looksLikeOurApp(p))) {
-        console.log(`  ℹ 检测到本工具已在 http://localhost:${p}/ 运行，直接打开浏览器（不再重复启动服务）。`)
-        await openBrowserThenExit(`http://localhost:${p}/`)
-      }
+    /**
+     * 🆕 2026-12-08（Windows 真机）：不能只"往后试 200 个端口" —— 用户机器上 Hyper-V 把
+     * 2709~3308 连成一片保留段，3021~3221 全在里头，报完保留段照样起不来。
+     * 改成按段尾跳（`skipExcludedRanges`），本机会落到 3309 这种真正能绑的端口。
+     */
+    const outside = await findFreeSkippingReserved(from, ranges)
+    if (outside) {
+      console.log(`  ℹ 本次改用段外的 ${outside}（保留段与本工具无关，不需要关任何程序）。`)
+      return outside
     }
     console.error(
-      `\n启动失败：${PREFERRED_PORT} 往后 220 个端口都不可用（保留段 + 占用）。\n` +
+      `\n启动失败：${PREFERRED_PORT} 往后没有可用端口（保留段 + 占用）。\n` +
         `请用环境变量指定一个空闲端口，例如：\n` +
         `    set TOTORO_PORT=4100 && totoro-heaven.exe\n`,
     )
@@ -297,6 +326,19 @@ async function pickPort() {
       if (freed) {
         console.log(`  ℹ 端口已释放，本次改用 ${freed}。`)
         return freed
+      }
+      /**
+       * 🆕 混合情况（段里既有程序占着、又有系统保留）：关掉程序后剩下的端口仍绑不上
+       * ⇒ 段内再怎么等也变不出空闲，直接跳到段外；否则会误报"关闭后端口仍被占用"。
+       */
+      const ranges =
+        process.platform === 'win32'
+          ? parseExcludedRanges(await runCmd('netsh interface ipv4 show excludedportrange protocol=tcp'))
+          : []
+      const outside = await findFreeSkippingReserved(PREFERRED_PORT + 21, ranges)
+      if (outside) {
+        console.log(`  ℹ 段内剩余端口被系统保留，本次改用段外的 ${outside}。`)
+        return outside
       }
       console.log('  ⚠ 关闭后端口仍被占用（可能被别的程序接手了），请手动检查。')
     }

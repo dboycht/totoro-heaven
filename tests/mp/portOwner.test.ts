@@ -211,6 +211,22 @@ test('portOwner：端口是否落在保留段里（端点算在内，段间空�
   assert.equal(findExcludedRange(Number.NaN, ranges), null)
 })
 
+test('portOwner：从段中起点跳过连片保留段（Hyper-V 实测 2709~3308 连成 6 段）', async () => {
+  const { skipExcludedRanges } = await importOwner()
+  const ranges = [2709, 2809, 2909, 3009, 3109, 3209].map((start) => ({ start, end: start + 99 }))
+  assert.equal(skipExcludedRanges(3021, ranges), 3309, '段中起点应跳到整片段尾之后')
+  assert.equal(skipExcludedRanges(2709, ranges), 3309, '正落在段首也要跳')
+  assert.equal(skipExcludedRanges(3308, ranges), 3309, '段尾跳到下一段之外')
+  assert.equal(skipExcludedRanges(3309, ranges), 3309, '已在段外原样返回')
+  assert.equal(skipExcludedRanges(4000, ranges), 4000, '远离保留段原样返回')
+  assert.equal(skipExcludedRanges(3000, []), 3000, '没有保留段时不动')
+  assert.equal(skipExcludedRanges(9000, [{ start: 8990, end: 9005 }]), 9006)
+  // 段没排序也认（netsh 输出本身有序，但纯函数不该依赖顺序）
+  assert.equal(skipExcludedRanges(3000, [{ start: 3009, end: 3108 }, { start: 2709, end: 3008 }]), 3109)
+  assert.equal(skipExcludedRanges(0, ranges), 0, '非法起点返回 0')
+  assert.equal(skipExcludedRanges(65535, [{ start: 65500, end: 65535 }]), 0, '越过端口上限返回 0')
+})
+
 test('portOwner：被系统保留时的说明报出保留段、给命令与环境变量、不含 markdown', async () => {
   const { formatReservedNotice } = await importOwner()
   const ports = Array.from({ length: 21 }, (_v, i) => 3000 + i)
@@ -236,6 +252,12 @@ test('portOwner：真实绑定一个特权端口拿到的确实是 EACCES（非 
   const { classifyBindError } = await importOwner()
   if (typeof process.getuid === 'function' && process.getuid() === 0) {
     t.skip('root 下特权端口能直接绑，测不了 EACCES')
+    return
+  }
+  // Windows 没有特权端口概念（普通用户也能绑 80）⇒ 这条在 Windows 上不成立；
+  // Windows 的"EACCES 是保留段"由 pack/sea/verify-port-owner.mjs 的 B 组用真保留段覆盖。
+  if (process.platform === 'win32') {
+    t.skip('Windows 无特权端口概念；保留段归类由 verify-port-owner.mjs 真机覆盖')
     return
   }
   const net = await import('node:net')

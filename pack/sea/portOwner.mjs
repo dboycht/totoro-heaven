@@ -236,6 +236,34 @@ export function findExcludedRange(port, ranges) {
 }
 
 /**
+ * 从 `port` 起，跳过**整段**系统保留区，返回第一个不在保留段里的端口。
+ *
+ * 为什么需要：Hyper-V / WSL2 / Docker 会把保留段连成一大片（实测一台机器 2709~3308 连成 6 段），
+ * 启动器原先只"往后试 200 个端口"，这 200 个全落在保留段里 ⇒ 报完保留段仍然起不来。
+ * 保留段里的端口没有任何程序在听，逐个 bind 只是白等；直接跳到段尾才是有意义的下一步。
+ *
+ * 纯算术、不绑定：启动器与探针共用同一份。
+
+ * @param {number} port 起点
+ * @param {{ start: number, end: number }[]} ranges
+ * @returns {number} 第一个不在保留段里的端口；起点非法或越界返回 0
+ */
+export function skipExcludedRanges(port, ranges) {
+  let p = Math.trunc(Number(port))
+  if (!Number.isInteger(p) || p <= 0) return 0
+  const list = (ranges ?? []).filter(
+    (r) => r && Number.isInteger(r.start) && Number.isInteger(r.end) && r.end >= r.start,
+  )
+  // 段可能首尾相接，跳一段可能又落进下一段 ⇒ 反复跳到稳定为止（段数很有限）
+  for (let guard = 0; guard <= list.length; guard++) {
+    const hit = list.find((r) => p >= r.start && p <= r.end)
+    if (!hit) break
+    p = hit.end + 1
+  }
+  return p > 65535 ? 0 : p
+}
+
+/**
  * 用户可见的「端口被系统保留」说明。**不含 markdown 标记**。
  * 命中真实保留段时把段报出来（用户才知道是 Hyper-V 那类东西，而不是自己装了什么软件）；
  * 没读到（netsh 要权限 / 非 Windows）时给命令让用户自查，不说"可能就是"。
