@@ -291,9 +291,11 @@ async function pickPort() {
   const groups = groupOwners(await collectOwners(ports))
   const lines = formatOwnerLines(groups)
   console.log(
-    inUse.length
-      ? `\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都被其它程序占用了。`
-      : `\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都不可用（绑定失败，原因未识别）。`,
+    inUse.length && reserved.length
+      ? `\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都不可用（${inUse.length} 个被程序占用、${reserved.length} 个被系统保留）。`
+      : inUse.length
+        ? `\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都被其它程序占用了。`
+        : `\n⚠ 端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 20} 都不可用（绑定失败，原因未识别）。`,
   )
   if (unknown.length) {
     // 原因不明时把 errno 原样给出来（EADDRNOTAVAIL 之类），比一句"被占用"有用
@@ -308,7 +310,8 @@ async function pickPort() {
     console.log('\n占用这些端口的程序：')
     for (const line of lines) console.log(`  ${line}`)
     const covered = new Set(groups.flatMap((g) => g.ports))
-    const missingText = formatMissingPorts(ports.filter((p) => !covered.has(p)))
+    // 保留段刚在上一条说明里讲清楚"没有监听者" ⇒ 不能再列进"占用者读不到"，否则前后矛盾
+    const missingText = formatMissingPorts(ports.filter((p) => !covered.has(p) && !reserved.includes(p)))
     if (missingText) console.log(`  ${missingText}`)
   } else {
     console.log(`  ${formatMissingPorts(ports)}`)
