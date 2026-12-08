@@ -1,0 +1,178 @@
+/**
+ * 液态玻璃皮肤（2026-12-08）
+ *
+ * 只做一件事：当 `<html class="glass">` 时，把"背景"和"面板"换成玻璃观感 ——
+ *   · 背景：一层随主题变的彩色光斑壁纸（`--glass-wallpaper`），给面板提供可折射的底色；
+ *   · 面板：`v-card` / `v-sheet` / 顶栏 / 弹窗 / 菜单 半透明 + `backdrop-filter` 模糊 + 高光描边。
+ *
+ * ⚠️ 这是 **CSS 皮肤**，不是 `glass/liquid-glass` 的 WebGL 引擎：
+ *    引擎要把每块面板换成 React 玻璃岛（每块一个 canvas 逐帧画折射），一块面板一个岛，
+ *    界面上有上百个 `v-card`，全换等于把 Vuetify 布局让给 React —— 代价与风险都远超"换皮肤"。
+ *    真引擎留作后续：`glass/README.md` 的三步 + `glass/island.tsx` 的挂法。
+ *
+ * ⚠️ 只改"面"，不改"字"：文字色仍由 light/dark 主题决定，所以对比度不变；
+ *    带 `color=` 的卡片（Vuetify 会加 `bg-*` 类）**不动** —— 那些是语义色块（警告/错误），
+ *    一律半透明化会让"红=出错"失效。
+ */
+
+html.glass {
+  --glass-blur: 20px;
+  --glass-saturate: 170%;
+  --glass-panel: rgba(255, 255, 255, 0.42);
+  --glass-panel-strong: rgba(255, 255, 255, 0.66);
+  --glass-sheen: rgba(255, 255, 255, 0.5);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-inner: rgba(255, 255, 255, 0.55);
+  --glass-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --glass-wallpaper:
+    radial-gradient(30vw 30vw at 8% 4%, #a8e6c8 0%, rgba(168, 230, 200, 0) 70%),
+    radial-gradient(26vw 26vw at 92% 8%, #bcd7ff 0%, rgba(188, 215, 255, 0) 68%),
+    radial-gradient(34vw 34vw at 50% 44%, #f5c9f0 0%, rgba(245, 201, 240, 0) 72%),
+    radial-gradient(32vw 32vw at 86% 92%, #ffd8b8 0%, rgba(255, 216, 184, 0) 70%),
+    radial-gradient(28vw 28vw at 10% 96%, #d9ccff 0%, rgba(217, 204, 255, 0) 68%),
+    linear-gradient(180deg, #f7f9fc 0%, #eef2f8 100%);
+}
+
+html.glass.dark {
+  --glass-panel: rgba(26, 30, 38, 0.42);
+  --glass-panel-strong: rgba(28, 32, 40, 0.66);
+  --glass-sheen: rgba(255, 255, 255, 0.14);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-inner: rgba(255, 255, 255, 0.10);
+  --glass-shadow: 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --glass-wallpaper:
+    radial-gradient(30vw 30vw at 8% 4%, #0d2a22 0%, rgba(13, 42, 34, 0) 70%),
+    radial-gradient(26vw 26vw at 92% 8%, #172743 0%, rgba(23, 39, 67, 0) 68%),
+    radial-gradient(34vw 34vw at 50% 44%, #2c1630 0%, rgba(44, 22, 48, 0) 72%),
+    radial-gradient(32vw 32vw at 86% 92%, #3a2214 0%, rgba(58, 34, 20, 0) 70%),
+    radial-gradient(28vw 28vw at 10% 96%, #1e1838 0%, rgba(30, 24, 56, 0) 68%),
+    linear-gradient(180deg, #0a0d12 0%, #0e1218 100%);
+}
+
+/* 壁纸铺满视口、不随内容滚动（滚动时玻璃后面的底色保持稳定） */
+html.glass,
+html.glass body,
+html.glass #__nuxt {
+  background: transparent;
+}
+
+html.glass::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--glass-wallpaper);
+  pointer-events: none;
+}
+
+/* Vuetify 的应用根自己有一层不透明底色，会挡住壁纸 */
+html.glass .v-application {
+  background: transparent !important;
+}
+
+/* ---- 面板：半透明 + 模糊 + 高光描边 ---- */
+html.glass .v-card:not([class*='bg-']),
+html.glass .v-sheet:not([class*='bg-']):not(.v-app-bar):not(.v-navigation-drawer):not(.v-footer),
+html.glass .v-dialog > .v-overlay__content > .v-card,
+html.glass .v-menu > .v-overlay__content > .v-list,
+html.glass .v-dialog > .v-overlay__content > .v-sheet {
+  background-color: var(--glass-panel) !important;
+  /* 斜向高光：玻璃表面那道"光带"，纯色块没有它就像半透明塑料 */
+  background-image: linear-gradient(135deg, var(--glass-sheen) 0%, rgba(255, 255, 255, 0) 46%);
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-inner) !important;
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+/*
+ * 中性底色块（`variant="tonal"` 会带 bg-surface / bg-surface-variant）同样玻璃化：
+ * 它们不是语义色（不是"红=出错"那种），留成灰板会在玻璃页面上像贴了块塑料。
+ * 语义色（primary / success / warning / error / info）仍然排除，见上面的 `:not([class*='bg-'])`。
+ */
+html.glass .v-card.bg-surface,
+html.glass .v-card.bg-surface-variant,
+html.glass .v-sheet.bg-surface,
+html.glass .v-sheet.bg-surface-variant {
+  background-color: var(--glass-panel) !important;
+  background-image: linear-gradient(135deg, var(--glass-sheen) 0%, rgba(255, 255, 255, 0) 46%);
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-inner) !important;
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+/* 顶栏：只留底边线（Vuetify 的 `border` 属性本来就只画底边） */
+html.glass .v-app-bar {
+  background-color: var(--glass-panel-strong) !important;
+  background-image: linear-gradient(180deg, var(--glass-sheen) 0%, rgba(255, 255, 255, 0) 120%);
+  box-shadow: none !important;
+  border-bottom: 1px solid var(--glass-border) !important;
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+/* 菜单/提示浮层：Vuetify 会给内容套一层 elevation 阴影，统一成玻璃阴影 */
+html.glass .v-overlay__content > .v-list {
+  border-radius: 12px;
+}
+
+/* 输入框：玻璃底上留一点实底色，否则光标和候选项看不清 */
+html.glass .v-field {
+  background-color: var(--glass-panel) !important;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+/*
+ * 语义提示条（蓝/橙/红）：整块不透明会像一块贴纸盖在玻璃上。
+ * 用 `color-mix` 保留 88% 语义色、12% 透明 —— 颜色识别不变，边缘能透出壁纸。
+ * 不支持 color-mix 的环境里这条不生效（退回原来的不透明），不会变差。
+ */
+html.glass .v-alert.bg-info {
+  background-color: color-mix(in srgb, rgb(var(--v-theme-info)) 88%, transparent) !important;
+}
+html.glass .v-alert.bg-success {
+  background-color: color-mix(in srgb, rgb(var(--v-theme-success)) 88%, transparent) !important;
+}
+html.glass .v-alert.bg-warning {
+  background-color: color-mix(in srgb, rgb(var(--v-theme-warning)) 88%, transparent) !important;
+}
+html.glass .v-alert.bg-error {
+  background-color: color-mix(in srgb, rgb(var(--v-theme-error)) 88%, transparent) !important;
+}
+
+/*
+ * 浮层（菜单 / 弹窗）用更实一点的玻璃：它们压在有内容的页面上，
+ * 用与卡片同样的透明度会让底下的文字透上来，选项读起来发花。
+ */
+html.glass .v-overlay__content > .v-list,
+html.glass .v-dialog > .v-overlay__content > .v-card,
+html.glass .v-dialog > .v-overlay__content > .v-sheet {
+  background-color: var(--glass-panel-strong) !important;
+  border-radius: 14px !important;
+}
+
+/* 卡片里的表格/列表不要再叠一层底色（否则玻璃被自己盖住） */
+html.glass .v-card .v-table,
+html.glass .v-card .v-list,
+html.glass .v-card .v-expansion-panel {
+  background: transparent !important;
+}
+
+/* 尊重"减少透明效果"：系统开了这个开关就退回不透明面板，保证可读 */
+@media (prefers-reduced-transparency: reduce) {
+  html.glass {
+    --glass-panel: rgb(var(--v-theme-surface));
+    --glass-panel-strong: rgb(var(--v-theme-surface));
+  }
+  html.glass .v-card:not([class*='bg-']),
+  html.glass .v-sheet:not([class*='bg-']),
+  html.glass .v-app-bar,
+  html.glass .v-field {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

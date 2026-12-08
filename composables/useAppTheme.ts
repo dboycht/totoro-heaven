@@ -16,7 +16,7 @@
  */
 import type { ThemeInstance } from 'vuetify'
 
-export type ThemeMode = 'light' | 'dark' | 'system'
+export type ThemeMode = 'light' | 'dark' | 'system' | 'glass-light' | 'glass-dark' | 'glass-auto'
 export type ResolvedTheme = 'light' | 'dark'
 
 /** 本机主题偏好（换机器/清缓存 ⇒ 回到默认深色，符合预期） */
@@ -25,8 +25,26 @@ export const THEME_MODE_KEY = 'totoro_theme_mode_v1'
 /** 系统深色判据 */
 const DARK_MEDIA = '(prefers-color-scheme: dark)'
 
+const MODES: ThemeMode[] = ['light', 'dark', 'system', 'glass-light', 'glass-dark', 'glass-auto']
+
 export function isThemeMode(v: unknown): v is ThemeMode {
-  return v === 'light' || v === 'dark' || v === 'system'
+  return typeof v === 'string' && (MODES as string[]).includes(v)
+}
+
+/** 液态玻璃皮肤（`glass-*`）。玻璃只是"皮肤"，底层仍是 light / dark 两套主题。 */
+export function isGlassMode(m: ThemeMode): boolean {
+  return m === 'glass-light' || m === 'glass-dark' || m === 'glass-auto'
+}
+
+/**
+ * 把 6 种模式归一成"基础主题"：玻璃三档分别对应 浅色 / 深色 / 跟随系统。
+ * Vuetify 只认 `light`/`dark` 两个主题名，玻璃是加在 `<html class="glass">` 上的皮肤层。
+ */
+function baseMode(m: ThemeMode): 'light' | 'dark' | 'system' {
+  if (m === 'glass-light') return 'light'
+  if (m === 'glass-dark') return 'dark'
+  if (m === 'glass-auto') return 'system'
+  return m
 }
 
 /** 读本机偏好；读不到/被禁（隐私模式）一律当默认值 `dark`（本项目一直是深色皮肤） */
@@ -46,10 +64,11 @@ function systemPrefersDark(): boolean {
   return window.matchMedia(DARK_MEDIA).matches
 }
 
-/** 模式 → 真正生效的主题名 */
+/** 模式 → 真正生效的基础主题名 */
 export function resolveTheme(mode: ThemeMode): ResolvedTheme {
-  if (mode === 'system') return systemPrefersDark() ? 'dark' : 'light'
-  return mode
+  const base = baseMode(mode)
+  if (base === 'system') return systemPrefersDark() ? 'dark' : 'light'
+  return base
 }
 
 /**
@@ -81,6 +100,8 @@ function paint(): void {
     const el = document.documentElement
     el.dataset.theme = next
     el.classList.toggle('dark', next === 'dark')
+    // 玻璃皮肤：只加一个 class，具体样式在 `assets/css/glass-theme.css`
+    el.classList.toggle('glass', isGlassMode(mode.value))
     // 让原生控件（滚动条、输入框、日期选择器）跟着换，不然浅色页面里会冒出深色滚动条
     el.style.colorScheme = next === 'dark' ? 'dark' : 'light'
   }
@@ -117,9 +138,8 @@ export function setThemeMode(next: ThemeMode): void {
  * 图标/菜单的快捷入口用它（比三个按钮省地方）。
  */
 export function cycleThemeMode(): void {
-  const order: ThemeMode[] = ['light', 'dark', 'system']
-  const i = order.indexOf(mode.value)
-  setThemeMode(order[(i + 1) % order.length]!)
+  const i = MODES.indexOf(mode.value)
+  setThemeMode(MODES[(i + 1) % MODES.length]!)
 }
 
 /**

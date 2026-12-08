@@ -13,6 +13,9 @@ export default defineNuxtConfig({
     'vuetify/styles',
     '@mdi/font/css/materialdesignicons.css',
     '~/assets/css/main.css',
+    // 玻璃皮肤（2026-12-08）：常驻加载，只有 `<html class="glass">` 时才改外观；
+    // ⚠️ 不是 `assets/css/glass.css` —— 那个是 Tailwind 的 utilities 层，只给 glass/ 组件用，别混。
+    '~/assets/css/glass-theme.css',
   ],
   // ⚠️ 2026-09-17 修正（vue-tsc 查出）：原先写的是 `watch: { ignored: [...] }` ——
   //    **Nuxt 没有这个选项**（`watch` 的类型是 `(string|RegExp)[]`），即这段配置**从未生效**。
@@ -104,7 +107,7 @@ export default defineNuxtConfig({
        */
       script: [
         {
-          innerHTML: `(function(){try{var k='totoro_theme_mode_v1';var m=localStorage.getItem(k)||'dark';var d=m==='system'?window.matchMedia('(prefers-color-scheme: dark)').matches:m==='dark';var r=d?'dark':'light';var e=document.documentElement;e.dataset.theme=r;if(d){e.classList.add('dark')}e.style.colorScheme=r}catch(_){}})()`,
+          innerHTML: `(function(){try{var k='totoro_theme_mode_v1';var m=localStorage.getItem(k)||'dark';var g=m.indexOf('glass-')===0;var b=g?(m==='glass-auto'?'system':m.slice(6)):m;var d=b==='system'?window.matchMedia('(prefers-color-scheme: dark)').matches:b==='dark';var r=d?'dark':'light';var e=document.documentElement;e.dataset.theme=r;if(d){e.classList.add('dark')}if(g){e.classList.add('glass')}e.style.colorScheme=r}catch(_){}})()`,
         },
       ],
       meta: [
