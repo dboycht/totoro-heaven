@@ -28,14 +28,50 @@ body {
   overflow-x: hidden;
 }
 
+/*
+ * 切页动画（2026-12-08 用户要求「切换页面相关的动画添加一下」）
+ *
+ * 用的是 Nuxt 的默认过渡名 `page`（`app.pageTransition` 默认 `{ name: 'page', mode: 'out-in' }`），
+ * 所以只改这几个类的样式，不动配置。`out-in` = 旧页先淡出、新页再进，两页不会同时压在一起。
+ *
+ * 观感口径：淡出 + 轻微上浮、新页自下方淡入并轻微放大 —— 与顶栏标签栏的"透镜滑过去"同一个方向感；
+ * 时长刻意短（进 0.22s / 出 0.14s）：顶栏切换是高频动作，动画长了就成了等待。
+ * 位移只用 `transform`（合成器处理），不用 `top/margin`（每帧重排）。
+ */
 .page-enter-active,
 .page-leave-active {
-  transition: opacity 0.18s ease;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
+  will-change: opacity, transform;
 }
 
-.page-enter-from,
+.page-leave-active {
+  transition-duration: 0.14s;
+}
+
+/* 旧页：淡出并向上收起一点（"被带走"） */
 .page-leave-to {
   opacity: 0;
+  transform: translate3d(0, -8px, 0) scale(0.994);
+}
+
+/* 新页：从下方 10px 处淡入、放大到 1（"被带上来"） */
+.page-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.994);
+}
+
+/* 尊重系统"减少动态效果"：只留极短的淡入淡出，不做位移与缩放 */
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active,
+  .page-leave-active {
+    transition-duration: 0.12s;
+  }
+  .page-enter-from,
+  .page-leave-to {
+    transform: none;
+  }
 }
 
 .text-dot {

@@ -1,9 +1,14 @@
 /**
  * 顶栏导航的玻璃按钮岛（React 侧，2026-12-08）
  *
- * 为什么要有这个文件：顶栏 7 个入口要用上游液态玻璃的 `Button`（`glass/liquid-glass/glass-button.tsx`），
+ * 为什么要有这个文件：顶栏 7 个入口要用上游液态玻璃的 `Tabs`（`glass/liquid-glass/glass-tabs.tsx`），
  * 它是 React 组件、玻璃面由 WebGL 逐帧画在 canvas 里 —— Vue 里挂不了，只能按 `glass/README.md` 的
- * 第二步留一个容器、挂一个 React 岛。这里就是岛的**内容**：一排玻璃按钮。
+ * 第二步留一个容器、挂一个 React 岛。这里就是岛的**内容**：一条玻璃标签栏。
+ *
+ * 为什么是 Tabs 而不是一排 Button（用户 2026-12-08：「这个观感不好，改成 tabs」）：
+ * 7 个独立药丸各画一块玻璃，看上去是一堆浮起的小块；Tabs 是**一整块玻璃 + 一枚滑动的透镜**，
+ * 选中项像透镜一样滑过去、途经的标签被放大 —— 这正是顶栏"一组平级入口"该有的样子，
+ * 而且整条只画一块玻璃（canvas 从 7 块降到 1 块）。
  *
  * 边界（判据）：
  *   ① 这个文件**只转述**：点哪个、亮哪个、写什么字都由 Vue 通过 props 传进来；
@@ -25,7 +30,7 @@ import {
 import { createElement } from 'react'
 import type { Root } from 'react-dom/client'
 import { mountGlass } from '../../glass/mount'
-import { GlassButton } from '../../glass/liquid-glass'
+import { GlassTabs } from '../../glass/liquid-glass'
 
 /** 图标只按"含义"取名；具体用哪一枚 Hugeicons 由这里一处决定（Vue 侧不关心图标库） */
 export type GlassNavIcon = 'home' | 'run' | 'morning' | 'field' | 'data' | 'version' | 'credits'
@@ -54,27 +59,20 @@ export type GlassNavRowProps = {
   onNavigate: (to: string) => void
 }
 
-/** 一排玻璃按钮；当前项用 `tinted` 玻璃，取 `--glass-nav-active` 作底色 */
+/** 一条玻璃标签栏；选中项由上游的滑动透镜标出（透镜颜色取 `highlightClassName` 的底色） */
 export function GlassNavRow({ items, active, onNavigate }: GlassNavRowProps) {
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      {items.map((item) => {
-        const isActive = item.to === active
-        return (
-          <GlassButton
-            key={item.to}
-            size="sm"
-            material={isActive ? 'tinted' : 'clear'}
-            icon={<HugeiconsIcon icon={ICONS[item.icon]} />}
-            iconPosition="start"
-            className={isActive ? 'bg-[var(--glass-nav-active)] text-white' : undefined}
-            onClick={() => onNavigate(item.to)}
-          >
-            {item.label}
-          </GlassButton>
-        )
-      })}
-    </div>
+    <GlassTabs
+      aria-label="主导航"
+      size="md"
+      value={active || null}
+      onValueChange={onNavigate}
+      options={items.map((item) => ({
+        value: item.to,
+        label: item.label,
+        icon: <HugeiconsIcon icon={ICONS[item.icon]} />,
+      }))}
+    />
   )
 }
 
