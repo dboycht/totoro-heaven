@@ -280,6 +280,7 @@ async function selfTest() {
     port,
     detail: detail || (exitedEarly ? '启动进程提前退出' : `等待 ${SELFTEST_TIMEOUT_MS / 1000}s 未就绪`),
     logTail: tail,
+    log,
   }
 }
 
@@ -327,6 +328,20 @@ async function main() {
     } else {
       console.error(`  ❌ 隔离自检失败：${selftest.detail}`)
       if (selftest.logTail) console.error('  ── 启动输出末尾 ──\n' + selftest.logTail)
+      // 失败必须留下**能事后判读**的全文：调用方常常 `| tail` 截走屏幕输出，
+      // 1.4.2→1.4.3 升号后那次首跑就是这样把 detail / logTail 丢掉的（HANDOVER §2.2 #18）。
+      const dump = path.join(ROOT, '.tmp', 'mac-local-selftest-fail.log')
+      try {
+        fs.mkdirSync(path.dirname(dump), { recursive: true })
+        fs.writeFileSync(
+          dump,
+          `${nowLocal()} 自检失败（端口 ${selftest.port}）：${selftest.detail}\n\n${selftest.log || '(启动器没有任何输出)'}\n`,
+          'utf8',
+        )
+        console.error(`  完整启动日志已留档：${dump}`)
+      } catch (e) {
+        console.error(`  （日志留档失败：${e?.message || e}）`)
+      }
     }
   }
 
