@@ -15,7 +15,7 @@
     color="primary"
     density="compact"
     hide-details
-    @update:model-value="emit('update:modelValue', $event)"
+    @update:model-value="emit('update:modelValue', $event === true)"
   />
   <span v-else ref="host" class="glass-switch-host" />
 </template>
