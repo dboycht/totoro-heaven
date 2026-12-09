@@ -15,6 +15,8 @@
  *    `system` 只是一个"选法"，不是主题 —— 解析成 light/dark 再写进去。
  */
 import type { ThemeInstance } from 'vuetify'
+// 🆕 2026-12-09：切到「液态玻璃浅色」时的整页扫过（kit 的 sweepPage 薄封装）
+import { sweepToGlassLight } from '~/glass/theme-sweep'
 
 export type ThemeMode = 'light' | 'dark' | 'system' | 'glass-light' | 'glass-dark' | 'glass-auto'
 export type ResolvedTheme = 'light' | 'dark'
@@ -83,49 +85,19 @@ const mode = ref<ThemeMode>(readMode())
 const resolvedTheme = ref<ResolvedTheme>(resolveTheme(mode.value))
 
 /**
- * 🆕 2026-12-09（用户口径）：**切到「液态玻璃浅色」时，整页从点击处"化开"一次的扫过效果**。
+ * 🆕 2026-12-09（用户口径）：**切到「液态玻璃浅色」时，整页从右上角主题按钮中心开环扫过一次**。
  *
- * ⚠️ **只做这一档**（用户 2026-12-09 原话：只做浅色液态玻璃相关的切换，只做这一个）：
- *   · 切到 `glass-light` ⇒ 发一次；
- *   · 切到 `glass-dark` / `glass-auto`、玻璃三档之间互切、切回原版浅色/深色 ⇒ **都不发**；
- *   · 同一个模式再点一次（`next === mode`）⇒ 只重画，不发。
- *   将来要给别的档加，先把口径问清楚再动（上次"玻璃主题的改动做成全局改动"的教训见 `ERROR.md` E126）。
- * 事件只带坐标（动画与样式全在 `components/ThemeSweep.vue`，本文件不碰 DOM）。
+ * 实现是 kit 自带的 `sweepPage`（`glass/theme-sweep.ts` 里做了薄封装），本文件只负责
+ * "什么时候放"与"换主题的那一步交给它执行"：
+ *   · **只做这一档**（用户原话：只做浅色液态玻璃相关的切换，只做这一个）——
+ *     切到 `glass-dark` / `glass-auto`、玻璃三档互切、切回原版浅色/深色都**不放**；
+ *   · 同一档再点一次（`next === mode`）⇒ 只重画；
+ *   · 放不了（无 WebGL2 / 无 View Transitions / 减少动态效果 / 正在放）⇒ `sweepPage` 返回 `false`
+ *     且**不会**调用 `change`，这里必须自己把主题切过去（见 `setThemeMode` 的兜底）。
+ *
+ * ⚠️ `change` 是在浏览器 view transition 的回调里跑的：主题要在这里落，且 Vue 的更新要 flush 完，
+ *    否则浏览器拍到的"新页"还是旧样子。所以 `commit` 末尾 `await nextTick()`。
  */
-export interface ThemeSweepEvent {
-  /** 自增序号：同一个值不重放，变了就重放（连续切换时能重新起动画） */
-  seq: number
-  /** 从哪儿开始扩散（用户点击处；拿不到时用视口中心） */
-  x: number
-  y: number
-}
-
-const sweep = ref<ThemeSweepEvent | null>(null)
-let sweepSeq = 0
-
-/** 最近一次指针位置：主题菜单点在哪，玻璃就从哪化开 */
-let lastPointer: { x: number; y: number } | null = null
-function rememberPointer(e: PointerEvent): void {
-  lastPointer = { x: e.clientX, y: e.clientY }
-}
-
-/** 系统"减少动态效果"：这类整页动画必须尊重它（与 `assets/css/main.css` 的页面过渡同一口径） */
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
-function viewportCenter(): { x: number; y: number } {
-  if (typeof window === 'undefined') return { x: 0, y: 0 }
-  return { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 2) }
-}
-
-/** 发一次扫过事件（坐标优先用点击处） */
-function fireSweep(): void {
-  if (prefersReducedMotion()) return
-  const origin = lastPointer ?? viewportCenter()
-  sweep.value = { seq: ++sweepSeq, x: origin.x, y: origin.y }
-}
 
 let vuetifyTheme: ThemeInstance | null = null
 let mediaList: MediaQueryList | null = null
@@ -169,21 +141,42 @@ function onSystemChange(): void {
   if (baseMode(mode.value) === 'system') paint()
 }
 
-/** 切换模式（`system` 会立刻按当前系统偏好解析） */
-export function setThemeMode(next: ThemeMode): void {
+/**
+ * 切换模式（`system` 会立刻按当前系统偏好解析）。
+ *
+ * @param next    目标模式
+ * @param control 触发它的元素（顶栏那枚主题按钮）。**只在切到 `glass-light` 时用**：
+ *                整页扫过的环从它的中心开出；不传时按 `aria-label="主题切换"` 找那枚按钮。
+ */
+export function setThemeMode(next: ThemeMode, control?: Element | null): void {
   if (!isThemeMode(next) || next === mode.value) {
     // 同值也重画一次：`system` 下系统偏好可能已经变了，而这里没收到事件
     paint()
     return
   }
-  mode.value = next
-  persist()
-  paint()
+
   /**
-   * 🆕 2026-12-09：**只有切到「液态玻璃浅色」**这一种切换做整页扫过（口径见 `ThemeSweepEvent` 的注释）。
-   * ⚠️ 判断放在这里而不是 `paint()` 里：`paint()` 也会被系统主题变化等路径调用，那不是"用户切换"。
+   * 真正换主题的那一步：改模式 → 落盘 → 落地（Vuetify 主题名 / `<html>` 的 class 与 data-theme），
+   * 然后 `nextTick()` 让 Vue 把新的 DOM 刷完 —— 扫过的 `change` 在 view transition 里跑，
+   * 浏览器要拍到"新页"，早一步都会拍到旧样子。
    */
-  if (next === 'glass-light') fireSweep()
+  const commit = (): Promise<unknown> => {
+    mode.value = next
+    persist()
+    paint()
+    return nextTick()
+  }
+
+  /**
+   * 🆕 2026-12-09：**只有切到「液态玻璃浅色」**这一种切换放整页扫过（用户口径：只做这一个）。
+   * `sweepPage()` 放不了时会返回 `false` **且不调用 `change`** ⇒ 这里必须兜底切过去。
+   */
+  if (next === 'glass-light' && import.meta.client) {
+    const el = control ?? document.querySelector('[aria-label="主题切换"]')
+    if (el && sweepToGlassLight(el, commit)) return
+  }
+
+  void commit()
 }
 
 /**
@@ -211,11 +204,6 @@ export function installAppTheme(theme: ThemeInstance): void {
       // 老 Safari（< 14）只有 addListener
       mediaList.addListener(onSystemChange)
     }
-    /**
-     * 🆕 2026-12-09：记下**指针落点**，供"切到液态玻璃浅色"的整页扫过从点击处扩散。
-     * 用 `pointerdown` 捕获阶段监听一次即可（不拦事件、不 preventDefault）；只记坐标。
-     */
-    window.addEventListener('pointerdown', rememberPointer, { passive: true, capture: true })
     installed = true
   }
   paint()
@@ -226,14 +214,12 @@ export interface UseAppThemeReturn {
   mode: Ref<ThemeMode>
   /** 真正生效的主题（`light` / `dark`） */
   resolvedTheme: Ref<ResolvedTheme>
-  /** 指定一个模式 */
-  setMode: (next: ThemeMode) => void
+  /** 指定一个模式（第二个参数只在切到 `glass-light` 时用于定位扫过的圆心） */
+  setMode: (next: ThemeMode, control?: Element | null) => void
   /** 按 浅色 → 深色 → 跟随系统 轮换 */
   cycle: () => void
-  /** 🆕 2026-12-09：最近一次"切到液态玻璃浅色"的扫过事件（`null` = 还没发生过；`seq` 变即重放） */
-  sweep: Ref<ThemeSweepEvent | null>
 }
 
 export function useAppTheme(): UseAppThemeReturn {
-  return { mode, resolvedTheme, setMode: setThemeMode, cycle: cycleThemeMode, sweep }
+  return { mode, resolvedTheme, setMode: setThemeMode, cycle: cycleThemeMode }
 }

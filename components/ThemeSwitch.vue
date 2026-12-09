@@ -7,6 +7,7 @@
   <v-menu location="bottom end" :close-on-content-click="true">
     <template #activator="{ props }">
       <v-btn
+        ref="activatorRef"
         v-bind="props"
         :icon="currentIcon"
         :title="`主题：${currentLabel}（点击切换）`"
@@ -22,7 +23,7 @@
           v-for="opt in group.items"
           :key="opt.value"
           :subtitle="opt.hint"
-          @click="setMode(opt.value)"
+          @click="pick(opt.value)"
         >
           <template #title>
             {{ opt.title }}<span v-if="opt.test" class="text-medium-emphasis">（测试）</span>
@@ -44,6 +45,17 @@
 import { isGlassMode, useAppTheme, type ThemeMode } from '~/composables/useAppTheme'
 
 const { mode, resolvedTheme, setMode } = useAppTheme()
+
+/**
+ * 🆕 2026-12-09：把**触发它的这枚按钮**交给 `setMode` —— 切到「液态玻璃浅色」时，
+ * 整页扫过的环从这个按钮的**中心**开出（用户口径：中心从右上角那个主题按钮开始扩散）。
+ * 其余档不用这个参数。
+ */
+const activatorRef = ref<{ $el?: HTMLElement } | null>(null)
+function pick(m: ThemeMode): void {
+  const el = (activatorRef.value?.$el as HTMLElement | undefined) ?? null
+  setMode(m, el)
+}
 
 interface Option {
   value: ThemeMode
