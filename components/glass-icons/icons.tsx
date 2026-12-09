@@ -16,11 +16,23 @@ import {
   HistoryIcon,
   Logout01Icon,
   Radar01Icon,
+  TaskDaily01Icon,
+  WorkoutRunIcon,
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 
 /** 语义名（Vue 侧传这个，不认图标库） */
-export type GlassIconName = 'load-real' | 'token-scan' | 'demo' | 'logout' | 'clear-all' | 'copy' | 'restore' | 'drop-cache'
+export type GlassIconName =
+  | 'load-real'
+  | 'token-scan'
+  | 'demo'
+  | 'logout'
+  | 'clear-all'
+  | 'copy'
+  | 'restore'
+  | 'drop-cache'
+  | 'run'
+  | 'records'
 
 export const GLASS_ICONS: Record<GlassIconName, IconSvgElement> = {
   'load-real': CloudDownloadIcon,
@@ -31,4 +43,6 @@ export const GLASS_ICONS: Record<GlassIconName, IconSvgElement> = {
   copy: Copy01Icon,
   restore: HistoryIcon,
   'drop-cache': Delete02Icon,
+  run: WorkoutRunIcon,
+  records: TaskDaily01Icon,
 }

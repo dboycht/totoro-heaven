@@ -51,12 +51,14 @@ const props = withDefaults(
      * （非玻璃档的 Vuetify 回退按钮不受它影响 —— 那两档保持原来的 text 按钮观感。）
      */
     surface?: boolean
+    /** 整行宽（原 `v-btn block`） */
+    block?: boolean
     disabled?: boolean
     loading?: boolean
     /** loading 期间的文案（不传维持原文案）：玻璃档会触发上游 GlassSwap 的逐字模糊换入 */
     pendingLabel?: string
   }>(),
-  { size: 'md', tone: 'plain', surface: false, disabled: false, loading: false },
+  { size: 'md', tone: 'plain', surface: false, block: false, disabled: false, loading: false },
 )
 const emit = defineEmits<{ (e: 'click'): void }>()
 
@@ -123,6 +125,7 @@ const islandProps = computed(() => {
     background,
     color,
     borderColor: props.surface ? p.surfaceBorder : undefined,
+    block: props.block,
     disabled: props.disabled || props.loading,
     onClick: () => emit('click'),
   }

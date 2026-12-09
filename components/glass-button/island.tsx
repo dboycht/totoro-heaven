@@ -37,6 +37,8 @@ export type GlassButtonIslandProps = {
   disabled?: boolean
   /** 按住拖动跟手（上游 `pull`，默认开） */
   pull?: boolean
+  /** 整行宽（原 `v-btn block`）：上游按钮是 inline-flex，给 `w-full` 就撑满 */
+  block?: boolean
   onClick?: () => void
 }
 
@@ -51,6 +53,7 @@ export function GlassButtonIsland({
   borderColor,
   disabled,
   pull,
+  block,
   onClick,
 }: GlassButtonIslandProps) {
   return (
@@ -60,6 +63,7 @@ export function GlassButtonIsland({
       tint={tint}
       pull={pull}
       disabled={disabled}
+      className={block ? 'w-full' : undefined}
       onClick={onClick}
       icon={icon ? createElement(HugeiconsIcon, { icon: ICONS[icon] }) : undefined}
       iconPosition="start"

@@ -133,10 +133,15 @@
                 <li>提交那一刻会<b>真实等待</b>报备时长（保证时间线一致），完成后自动读判定</li>
               </ol>
               <div class="d-flex flex-column ga-2">
-                <v-btn color="primary" block prepend-icon="mdi-run" :disabled="!isLoggedIn && !demoMode" to="/runs/sunrun">进入阳光跑</v-btn>
-                <v-btn color="secondary" block variant="tonal" prepend-icon="mdi-format-list-bulleted" to="/data/records">
-                  查看记录
-                </v-btn>
+                <GlassButton
+                  label="进入阳光跑"
+                  icon="run"
+                  tone="primary"
+                  block
+                  :disabled="!isLoggedIn && !demoMode"
+                  @click="go('/runs/sunrun')"
+                />
+                <GlassButton label="查看记录" icon="records" surface block @click="go('/data/records')" />
               </div>
               <v-alert v-if="!isLoggedIn && !demoMode" type="info" variant="tonal" density="compact" class="mt-3">
                 先填 token 并读取真实数据，或点「载入演示数据」只试界面（不发请求）。
@@ -267,6 +272,13 @@ const {
   cameraFlagError,
   retryCameraFlag,
 } = useMpReal()
+
+/**
+ * 玻璃按钮不是 `<a>`（上游渲染的是 `<button>`）⇒ 「下一步」那两颗的路由跳转只能由这里交回 Vue Router。
+ * 代价与顶栏玻璃 Tabs 相同：中键新开 / 右键复制链接没了（见 `HANDOVER` 待办 24）。
+ */
+const go = (path: string) => navigateTo(path)
+
 // 全局提示（唯一契约见 composables/useNotice.ts；渲染在 app.vue —— 普通矩形提示条，点一下关闭）
 const showSnackbar = useNotice()
 
