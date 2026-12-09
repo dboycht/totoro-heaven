@@ -252,3 +252,69 @@ html.glass .v-card .v-expansion-panel {
     backdrop-filter: none;
   }
 }
+
+/*
+ * 玻璃按钮的岛宿主（`components/GlassButton.vue`）：`display: contents` ⇒ 上游那颗 `<button>`
+ * 本身就是布局元素，与原来那颗 `v-btn` 在父容器里同位同排（不新增一层盒子）。
+ */
+html.glass .glass-button-host,
+html.glass .glass-action-button-host {
+  display: contents;
+}
+
+/*
+ * 玻璃开关的岛宿主（`components/GlassSwitch.vue`）：这里是 `inline-flex` 而不是 `contents` ——
+ * 上游 `Switch` 的根是 `inline-flex` 的 div（开关 + 文案并排），外面再套一层 inline-flex 才能
+ * 让它在 Vuetify 的排版里正常占位、也让父级给的 `mt-*` 之类的间距照常生效。
+ */
+html.glass .glass-switch-host {
+  display: inline-flex;
+}
+
+/* ===================================================================================
+ * 玻璃面板（`components/GlassCardPanel.vue`，2026-12-09 用户口径"全给我用玻璃"）
+ *   —— 面板本身也交给引擎的 `GlassCard`，内容仍由 Vue 渲染（slot 盖在玻璃上）。
+ * ⚠️ 这是上游**没有样例**的用法（他们的 demo 里 `GlassCard` 只装素内容），先在沙箱页实测过再铺。
+ * ⚠️ 一切样式挂 `.is-on`（= 玻璃档）：没挂岛时外壳与内容层 `display: contents`，等于没有这一层。
+ * =================================================================================== */
+.glass-card-panel,
+.glass-card-panel__content {
+  display: contents;
+}
+
+html.glass .glass-card-panel.is-on {
+  display: block;
+  position: relative;
+  /* ⚠️ 必须把高度链传下去：外壳 → 内容层 → 卡里的 `v-card height="100%"`。
+     少了它，两栏里的卡就按内容高度算 ⇒ 并排的两块不齐、下面留空（2026-12-09 用户实测）。 */
+  height: 100%;
+  border-radius: 22px;
+  isolation: isolate;
+}
+
+html.glass .glass-card-panel.is-on > .glass-card-panel__glass {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+html.glass .glass-card-panel.is-on > .glass-card-panel__content {
+  display: block;
+  position: relative;
+  z-index: 1;
+  /* 与外壳同一口径：把高度链继续传给它里面的 `v-card height="100%"` */
+  height: 100%;
+}
+
+/* 面板里的 v-card 交出"面"，免得玻璃上再叠一层 CSS 玻璃（两层玻璃 = 灰蒙蒙） */
+html.glass .glass-card-panel.is-on .v-card {
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-radius: 22px !important;
+}

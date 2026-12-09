@@ -80,3 +80,35 @@ body {
   border-radius: 50%;
   display: inline-block;
 }
+
+/*
+ * 状态提示卡的"弹出来"（2026-12-09，用户口径：「一键获取 token」冒出来的那张卡加个弹出动画）。
+ *
+ * 写成 keyframes 而不是 `<Transition>`：那张卡本来就是 `v-if` 挂载的，**元素一出现就播一遍**最省事，
+ * 而且同一条卡内换文案（扫描中 → 验活）不会重播、换成另一张卡（→ 已获取／失败）才重播（Vue 的
+ * `v-if`/`v-else-if` 分支切换会换掉元素本身）。
+ */
+@keyframes card-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.97);
+  }
+}
+
+@keyframes card-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.card-pop-in {
+  animation: card-pop-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transform-origin: 50% 0;
+}
+
+/* 尊重系统"减少动态效果"：只淡入，不做位移与缩放（与上面的分页动画同一条口径） */
+@media (prefers-reduced-motion: reduce) {
+  .card-pop-in {
+    animation-name: card-fade-in;
+  }
+}

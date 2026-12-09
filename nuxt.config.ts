@@ -14,8 +14,14 @@ import { transform as esbuildTransform } from 'esbuild'
  * 直接编译成 JS（automatic 运行时、含类型擦除），后面谁都不必再管 JSX。
  * 判据：`curl 'http://127.0.0.1:3000/_nuxt/components/glass-nav/nav.tsx' | head -2`
  * 必须是 `react/jsx-runtime`；出现 `createVNode ... from "vue"` 就是本插件没生效。
+ *
+ * 🔴 **新增 React 岛 = 改这一处（2026-12-09 踩过）**：`REACT_TSX` 与下面 `vite.vueJsx.exclude` 都是
+ *   **按路径前缀**匹配，两处必须同时放宽。漏了会静默变成 Vue VNode —— 症状是 React 抛
+ *   `Objects are not valid as a React child (found: object with keys {__v_isVNode, ...})`，
+ *   而**只写 `createElement`、没有 JSX 的岛照样正常**（于是看着像"个别组件坏了"）。
+ *   所以约定：React 岛一律放 `components/glass-<名字>/`，下面两条按 `components/glass-` 前缀收。
  */
-const REACT_TSX = /(?:^|\/)(?:glass\/liquid-glass|glass|components\/glass-nav)\//
+const REACT_TSX = /(?:^|\/)(?:glass\/liquid-glass|glass|components\/glass-[a-z-]+)\//
 
 function reactTsxPlugin() {
   return {
@@ -110,9 +116,10 @@ export default defineNuxtConfig({
     /** React 侧 `.tsx` 的编译器（见文件顶部 `reactTsxPlugin` 的长注释） */
     plugins: [reactTsxPlugin()],
 
-    /** Vue 的 JSX 插件不碰 React 的文件（双保险；`plugins` 里的 pre 插件已先编译掉 JSX） */
+    /** Vue 的 JSX 插件不碰 React 的文件（双保险；`plugins` 里的 pre 插件已先编译掉 JSX）
+     *  ⚠️ 与上面 `REACT_TSX` 同一条前缀规则：新增 React 岛目录要两处一起改（见那段注释）。 */
     vueJsx: {
-      exclude: [/glass\/liquid-glass/, /components\/glass-nav/],
+      exclude: [/glass\/liquid-glass/, /components\/glass-/],
     },
     server: {
       watch: {

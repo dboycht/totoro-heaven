@@ -17,60 +17,75 @@
       />
 
       <div class="d-flex align-center flex-wrap ga-2 mb-3">
-        <v-btn
-          color="primary"
-          prepend-icon="mdi-cloud-download-outline"
+        <GlassButton
+          label="读取真实账号与任务"
+          icon="load-real"
+          tone="primary"
           :loading="realStatus === 'loading'"
           @click="emit('load-real')"
-        >
-          读取真实账号与任务
-        </v-btn>
-        <v-btn
-          color="success"
-          prepend-icon="mdi-radar"
-          :loading="tokenScanState.running"
-          :disabled="isMac"
-          @click="emit('token-scan')"
-        >
-          一键获取 token
-        </v-btn>
-        <v-btn variant="text" prepend-icon="mdi-flask-outline" @click="emit('enable-demo')">载入演示数据（试界面）</v-btn>
-        <v-btn v-if="isLoggedIn" variant="text" prepend-icon="mdi-logout" @click="emit('logout')">清除会话</v-btn>
-        <v-btn variant="text" color="warning" prepend-icon="mdi-broom" @click="emit('clear-all')">
-          清空本机数据
-        </v-btn>
+        />
+        <GlassButton
+          label="一键获取 token"
+          icon="token-scan"
+          tone="success"
+          :loading="tokenScanState.running || testScanBusy"
+          :pending-label="tokenScanState.running || testScanBusy ? '获取中…' : undefined"
+          :disabled="isMac && !testAllowScan"
+          @click="onTokenScanClick"
+        />
+        <GlassButton label="载入演示数据（试界面）" icon="demo" surface @click="emit('enable-demo')" />
+        <GlassButton v-if="isLoggedIn" label="清除会话" icon="logout" surface @click="emit('logout')" />
+        <GlassButton label="清空本机数据" icon="clear-all" tone="warning" surface @click="emit('clear-all')" />
       </div>
       <v-alert v-if="isMac" type="info" variant="tonal" density="compact" class="mt-2">
         Mac 版暂不支持「一键获取 token」（扫描器只支持 Windows 微信客户端）——
         请直接在上面粘贴 token，再点「读取真实账号与任务」。
       </v-alert>
+      <!--
+        🆕 2026-12-09（用户口径）：Mac 上的测试开关 —— 只为把玻璃按钮的动效（按压 + "获取中…"）
+        在 Mac 上看全。打开后按钮不再灰禁，但点击只做本地假 pending（约 1.5 s）：
+        不调扫描器、不发任何请求、不碰会话；开关只进内存，刷新即回默认关。
+      -->
+      <div v-if="isMac" class="mt-1">
+        <GlassSwitch
+          v-model="testAllowScan"
+          label="测试开关（Mac）：允许点「一键获取 token」，只看动画，不真跑扫描器"
+        />
+      </div>
 
-      <!-- 一键获取 token 的状态（扫描中 / 验活 / 就绪 / 失败） -->
+      <!-- 一键获取 token 的状态（扫描中 / 验活 / 就绪 / 失败）。
+           ⚠️ 测试开关打开时，这里同样按三段演一遍（文案带"测试"前缀），但不调扫描器、不发请求。 -->
       <v-alert
-        v-if="tokenScanState.phase === 'scanning' || tokenScanState.phase === 'validating'"
+        v-if="tokenScanState.phase === 'scanning' || tokenScanState.phase === 'validating' || testScanBusy"
         type="info"
         variant="tonal"
         density="compact"
-        class="mt-2"
+        class="mt-2 card-pop-in"
       >
         <div class="d-flex align-center ga-2">
           <v-progress-circular indeterminate size="20" />
-          <span>{{ tokenScanState.message }}</span>
+          <span>{{ testScanBusy ? testPhaseText : tokenScanState.message }}</span>
         </div>
-        <div class="text-caption mt-1">
+        <div v-if="testScanBusy" class="text-caption mt-1">
+          测试开关打开：不调扫描器、不发任何请求、不写会话 —— 只把这套状态与动效演一遍，约 3 s 后自己收掉。
+        </div>
+        <div v-else class="text-caption mt-1">
           请确认：电脑版微信已打开并登录「龙猫体育锻炼」（扫描器只读它自己的进程内存，不需要管理员）。
         </div>
       </v-alert>
       <v-alert
-        v-else-if="tokenScanState.phase === 'ready' && acquiredThisVisit"
+        v-else-if="(tokenScanState.phase === 'ready' && acquiredThisVisit) || testPhase === 'ready'"
         type="success"
         variant="tonal"
         density="compact"
-        class="mt-2"
+        class="mt-2 card-pop-in"
       >
-        ✅ 已获取 token：{{ tokenScanState.masked }} —— 会话已写入，正在读取真实数据…
+        <template v-if="testPhase === 'ready'">
+          ✅ 测试：假装已获取 token（WXXCXC…，其实什么都没做）—— 真跑时这里显示掩码 token，并接「正在读取真实数据…」。
+        </template>
+        <template v-else>✅ 已获取 token：{{ tokenScanState.masked }} —— 会话已写入，正在读取真实数据…</template>
       </v-alert>
-      <v-alert v-else-if="tokenScanState.phase === 'error'" type="error" variant="tonal" density="compact" class="mt-2">
+      <v-alert v-else-if="tokenScanState.phase === 'error'" type="error" variant="tonal" density="compact" class="mt-2 card-pop-in">
         {{ tokenScanState.message }}
         <div class="text-caption mt-1">
           仍不行就回到「抓包粘贴」路线：Fiddler 抓一条 <code>wxxcx.xtotoro.com</code> 请求，把
@@ -180,6 +195,56 @@ const emit = defineEmits<{
  *  判据来自 UA（SSR 同口径，见 useClientPlatform.ts）——只是 UI 引导，不是安全边界；
  *  服务端 `/api/local/token-scan/start` 另有 `tokenScanSupportedOn(process.platform)` 硬闸。 */
 const { isMac } = useClientPlatform()
+
+/**
+ * 🆕 2026-12-09（用户口径）：Mac 上的测试开关（只为看动效，不加功能）。
+ *
+ * 打开后「一键获取 token」不再灰禁；点击走 `runTestScan()`：本地**假跑完整一轮状态**——
+ * `scanning`（转圈卡 + 按钮「获取中…」）→ `validating` → `ready`（成功卡），约 3 s 后自己收掉。
+ * **不调扫描器、不发任何请求、不写会话**（判据：全程 0 条 `api/local/*` 写请求）；
+ * 开关只进内存，刷新即回默认关。
+ */
+const testAllowScan = ref(false)
+/** 测试路径自己的阶段（与真实链路的 `tokenScanState.phase` 并列，互不覆盖） */
+const testPhase = ref<'scanning' | 'validating' | 'ready' | null>(null)
+let testTimers: Array<ReturnType<typeof setTimeout>> = []
+/** 只有 Mac + 开关打开才算测试路径；其余情况一律照旧交给真实链路 */
+const testScanMode = computed(() => isMac && testAllowScan.value)
+/** 转圈那两段（卡与按钮都据此判断） */
+const testScanBusy = computed(() => testPhase.value === 'scanning' || testPhase.value === 'validating')
+const testPhaseText = computed(() =>
+  testPhase.value === 'validating' ? '测试：正在假跑「验活」这一步…' : '测试：正在假跑「扫描器找 token」这一步…',
+)
+
+const runTestScan = () => {
+  testTimers.forEach(clearTimeout)
+  testPhase.value = 'scanning'
+  testTimers = [
+    setTimeout(() => {
+      testPhase.value = 'validating'
+    }, 800),
+    setTimeout(() => {
+      testPhase.value = 'ready'
+    }, 1600),
+    setTimeout(() => {
+      testPhase.value = null
+    }, 3200),
+  ]
+}
+
+/** 「一键获取 token」的唯一入口：Mac 测试开关打开时假跑，其余照旧 `emit('token-scan')` */
+const onTokenScanClick = () => {
+  if (testScanMode.value) {
+    runTestScan()
+    return
+  }
+  emit('token-scan')
+}
+
+onBeforeUnmount(() => {
+  testTimers.forEach(clearTimeout)
+  testTimers = []
+})
 
 /** 会话 token（与页面同源：useMpSession 是单例状态）——复制动作取值用；显不显示由 acquiredThisVisit 判 */
 const { token: sessionToken } = useMpSession()

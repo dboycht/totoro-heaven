@@ -1,0 +1,17 @@
+/**
+ * GlassPopover（Unfold · 铺开）—— **空壳，未移植**。
+ *
+ * 上游：`glass/liquid-glass/glass-popover.tsx`
+ * 主控件：`GlassPopover`
+ * 子件：`…Trigger / …Content / …Title / …Description / …Close`
+ * 文档：https://liquidglass.onemorethink.dev/docs/popover
+ * 替什么：就地说明（页面还能用时用它，不用 Dialog）
+ * 状态：空壳。移植时照 `components/glass-button/island.tsx` 的接法 ——
+ *   挂岛（`mountGlass`）→ 重画（`paint*`）→ 卸载（`unmountGlass`），再配一个 `components/Glass<名>.vue` 给 Vue 侧用。
+ *
+ * 移植前先过这三条（`code/web/liquid-glass-demo/SKILL.md` §1 / §3 / §10）：
+ *   ① 上游文件**一个字不改**，定制只走 props / `className` / `--glass-tint`；
+ *   ② 清透玻璃要有东西可弯：压在纯色面板上就用 `material="tinted"` + `bg-*`，否则读起来是一粒灰药丸；
+ *   ③ **不要自己包** fallback / `prefers-reduced-motion` / WebGL 判断 —— 组件已经兜底。
+ */
+export {}

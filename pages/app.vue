@@ -54,86 +54,96 @@
 
     <v-row>
       <v-col cols="12" md="6">
-        <HomeTokenCard
-          v-model:manual-token="manualToken"
-          :is-logged-in="isLoggedIn"
-          :real-status="realStatus"
-          :real-error="realError"
-          :is-real-session="isRealSession"
-          :token-scan-state="tokenScanState"
-          :has-cached-task="hasCachedTask"
-          :cached-task-label="cachedTaskLabel"
-          :cache-has-token="cacheHasToken"
-          :cache-token-mask="cacheTokenMask"
-          :acquired-this-visit="tokenAcquiredThisVisit"
-          :real-task="realTask"
-          @load-real="doLoadReal"
-          @token-scan="doTokenScan"
-          @enable-demo="doEnableDemo"
-          @logout="doLogout"
-          @clear-all="confirmClearOpen = true"
-          @restore-cached="doRestoreCached"
-          @clear-cached="clearCachedTask()"
-        />
+        <GlassCardPanel>
+          <HomeTokenCard
+            v-model:manual-token="manualToken"
+            :is-logged-in="isLoggedIn"
+            :real-status="realStatus"
+            :real-error="realError"
+            :is-real-session="isRealSession"
+            :token-scan-state="tokenScanState"
+            :has-cached-task="hasCachedTask"
+            :cached-task-label="cachedTaskLabel"
+            :cache-has-token="cacheHasToken"
+            :cache-token-mask="cacheTokenMask"
+            :acquired-this-visit="tokenAcquiredThisVisit"
+            :real-task="realTask"
+            @load-real="doLoadReal"
+            @token-scan="doTokenScan"
+            @enable-demo="doEnableDemo"
+            @logout="doLogout"
+            @clear-all="confirmClearOpen = true"
+            @restore-cached="doRestoreCached"
+            @clear-cached="clearCachedTask()"
+          />
+        </GlassCardPanel>
       </v-col>
 
       <v-col cols="12" md="6">
-        <HomeProfileCard
-          :demo-mode="demoMode"
-          :real-profile-masked="profileMaskedForCard"
-          :real-status="realStatus"
-          :real-school-notice="realSchoolNotice"
-          :real-switches="realSwitches"
-          :camera-flag="cameraFlag"
-          :gate-status="gateStatus"
-          :camera-flag-error="cameraFlagError"
-          @load-real="doLoadReal"
-          @retry-camera-flag="retryCameraFlag()"
-        />
+        <GlassCardPanel>
+          <HomeProfileCard
+            :demo-mode="demoMode"
+            :real-profile-masked="profileMaskedForCard"
+            :real-status="realStatus"
+            :real-school-notice="realSchoolNotice"
+            :real-switches="realSwitches"
+            :camera-flag="cameraFlag"
+            :gate-status="gateStatus"
+            :camera-flag-error="cameraFlagError"
+            @load-real="doLoadReal"
+            @retry-camera-flag="retryCameraFlag()"
+          />
+        </GlassCardPanel>
       </v-col>
     </v-row>
 
     <!-- 🆕 issue #21：设备画像（UA / phoneInfo / version 三处上报值的唯一来源） -->
     <v-row class="mt-1">
       <v-col cols="12">
-        <HomeDeviceProfileCard />
+        <GlassCardPanel>
+          <HomeDeviceProfileCard />
+        </GlassCardPanel>
       </v-col>
     </v-row>
 
     <v-row class="mt-1">
       <v-col cols="12" md="6">
-        <HomeTaskLines
-          :active-task="activeTask"
-          :route-groups="routeGroups"
-          :line-names="lineNames"
-          :using-real-task="usingRealTask"
-        />
+        <GlassCardPanel>
+          <HomeTaskLines
+            :active-task="activeTask"
+            :route-groups="routeGroups"
+            :line-names="lineNames"
+            :using-real-task="usingRealTask"
+          />
+        </GlassCardPanel>
       </v-col>
 
       <v-col cols="12" md="6">
-        <v-card height="100%">
-          <v-card-title class="text-subtitle-1 d-flex align-center">
-            <v-icon color="accent" class="mr-2">mdi-rocket-launch-outline</v-icon>
-            下一步
-          </v-card-title>
-          <v-card-text>
-            <ol class="text-body-2 mb-3 pl-4">
-              <li>粘真实 token → 点「<b>读取真实账号与任务</b>」（自动校验 token、识别学校）</li>
-              <li>进「<b>阳光跑</b>」页（真实数据已就绪后即为真实链路）</li>
-              <li>选线路 → 开始跑步（模拟倍速跑完）→ 看自检 → 点「<b>真实提交</b>」</li>
-              <li>提交那一刻会<b>真实等待</b>报备时长（保证时间线一致），完成后自动读判定</li>
-            </ol>
-            <div class="d-flex flex-column ga-2">
-              <v-btn color="primary" block prepend-icon="mdi-run" :disabled="!isLoggedIn && !demoMode" to="/runs/sunrun">进入阳光跑</v-btn>
-              <v-btn color="secondary" block variant="tonal" prepend-icon="mdi-format-list-bulleted" to="/data/records">
-                查看记录
-              </v-btn>
-            </div>
-            <v-alert v-if="!isLoggedIn && !demoMode" type="info" variant="tonal" density="compact" class="mt-3">
-              先填 token 并读取真实数据，或点「载入演示数据」只试界面（不发请求）。
-            </v-alert>
-          </v-card-text>
-        </v-card>
+        <GlassCardPanel>
+          <v-card height="100%">
+            <v-card-title class="text-subtitle-1 d-flex align-center">
+              <v-icon color="accent" class="mr-2">mdi-rocket-launch-outline</v-icon>
+              下一步
+            </v-card-title>
+            <v-card-text>
+              <ol class="text-body-2 mb-3 pl-4">
+                <li>粘真实 token → 点「<b>读取真实账号与任务</b>」（自动校验 token、识别学校）</li>
+                <li>进「<b>阳光跑</b>」页（真实数据已就绪后即为真实链路）</li>
+                <li>选线路 → 开始跑步（模拟倍速跑完）→ 看自检 → 点「<b>真实提交</b>」</li>
+                <li>提交那一刻会<b>真实等待</b>报备时长（保证时间线一致），完成后自动读判定</li>
+              </ol>
+              <div class="d-flex flex-column ga-2">
+                <v-btn color="primary" block prepend-icon="mdi-run" :disabled="!isLoggedIn && !demoMode" to="/runs/sunrun">进入阳光跑</v-btn>
+                <v-btn color="secondary" block variant="tonal" prepend-icon="mdi-format-list-bulleted" to="/data/records">
+                  查看记录
+                </v-btn>
+              </div>
+              <v-alert v-if="!isLoggedIn && !demoMode" type="info" variant="tonal" density="compact" class="mt-3">
+                先填 token 并读取真实数据，或点「载入演示数据」只试界面（不发请求）。
+              </v-alert>
+            </v-card-text>
+          </v-card>
+        </GlassCardPanel>
       </v-col>
     </v-row>
 
