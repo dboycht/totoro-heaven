@@ -212,6 +212,9 @@ const SOURCE_FILES = [
   'composables/real/state.ts',
   'composables/real/data.ts',
   'composables/real/submit.ts',
+  // ⚠️ 2026-12-09（ERROR.md E124 正本清源）：门禁 / 选线 / 本机几何三态搬到 derived.ts
+  //    （心跳定时器也读它）⇒ E33 守卫必须跟着代码搬家，否则"字段又回来了"会藏在这个新文件里。
+  'composables/real/derived.ts',
   'composables/useMpDemo.ts',
   // ⚠️ 本次结构整理新增：演示/跑步机链路的共享状态、成绩记录、跑步引擎
   //    （E33 守卫必须跟着代码搬家，否则"字段又回来了"会藏在拆分出去的新文件里）
@@ -875,6 +878,52 @@ for (const rel of [...listDir('composables'), ...listDir('src'), ...listDir('ser
   }
 }
 
+// ---------- R16：心跳（定时器路径）**不得实例化组件级组装器**（2026-12-09，ERROR.md E124）----------
+/**
+ * 背景：诊断心跳由 `installHeartbeat(liveHeartbeatData)` 的**定时器**驱动（页面打开先发一份，
+ * 之后每 45 s 一份；见 `composables/useDiagEventReporter.ts`，装配点是 `plugins/diag-events.client.ts`）。
+ * 2026-12-08 实测：`liveHeartbeatData()` 当时走 `useMpReal()` ⇒ `useMpRealData()` 在**无组件实例**的
+ * 上下文里注册 `onMounted`/`onUnmounted` 并建 `watch(..., { immediate: true })`
+ * ⇒ 每 tick 一对 Vue 警告（`no active component instance`）+ watcher **永不回收**，长开会话线性累积。
+ *
+ * 修法（用户 2026-12-08 拍板走"正本清源"）：门禁 / 选线改由**只碰 `useState` 的共享派生出口**
+ * `composables/real/derived.ts` 提供，`liveHeartbeatData()` 不再实例化 `useMpReal()`。
+ *
+ * 判据（可执行，两条同时守）：
+ *   ① 心跳数据源**代码里**不得出现 `useMpReal`（注释里讲历史不算）；
+ *   ② 它必须**仍然**读共享派生出口（`useRealDerived(`）+ `gateStatus` + `selectedLine` ——
+ *      防止有人"把警告压掉"的办法是干脆不上报门禁与选线（那会让诊断包失去最要紧的两个值）。
+ * ⚠️ 范围只到这一个函数：其它调用点（页面 / 卡片）本来就有组件实例，走 `useMpReal()` 是对的。
+ */
+{
+  const HB = 'composables/useEventLog.ts'
+  const hbText = read(HB)
+  if (hbText) {
+    const hbCode = stripCommentLines(hbText)
+    if (/useMpReal/.test(hbCode)) {
+      failures.push(
+        `${HB}：心跳数据源代码里出现 \`useMpReal\` —— 它由**定时器**驱动（无组件实例），` +
+          '`useMpRealData()` 会注册 `onMounted`/`onUnmounted` 与 `watch` ⇒ 每 tick 一对 Vue 警告 + watcher 泄漏。' +
+          '改走共享派生出口 `useRealDerived()`（`composables/real/derived.ts`）。',
+      )
+    }
+    const { body, start } = bodyOf(hbText, 'export function liveHeartbeatData(')
+    if (start < 0) {
+      failures.push(`${HB}：找不到 \`export function liveHeartbeatData(\`（检查器已失效，或函数被改名/搬家）`)
+    } else {
+      const bodyCode = stripCommentLines(body)
+      if (!/useRealDerived\(/.test(bodyCode)) {
+        failures.push(`${HB}：\`liveHeartbeatData()\` 必须从共享派生出口取门禁/选线（找不到 \`useRealDerived(\`）`)
+      }
+      for (const sym of ['gateStatus', 'selectedLine']) {
+        if (!new RegExp(`\\b${sym}\\b`).test(bodyCode)) {
+          failures.push(`${HB}：\`liveHeartbeatData()\` 里少了 \`${sym}\` —— 心跳报文必须照常有门禁与选线（诊断包靠它复盘）`)
+        }
+      }
+    }
+  }
+}
+
 console.log('=== check-wiring：接线与契约检查（源码级）===\n')
 console.log(
   `📄 已检查：${SOURCE_FILES.length} 个源文件 + ${DETAIL_BUILDERS.length} 个明细构造点 + ${PAGE_FILES.length} 个页面` +
@@ -891,4 +940,5 @@ if (failures.length) {
   process.exit(1)
 }
 console.log('\n✅ 接线契约全部满足：门禁在写操作前、顺序正确、无 E33 复发字段、**成绩与明细都只有单一构造出口**、'
-  + '**续跑落盘只走唯一出口且不碰在途输入（R15）**。')
+  + '**续跑落盘只走唯一出口且不碰在途输入（R15）**、'
+  + '**心跳（定时器路径）不实例化组件级组装器且照常上报门禁/选线（R16）**。')

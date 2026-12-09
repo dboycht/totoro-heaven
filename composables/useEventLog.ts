@@ -13,7 +13,14 @@ import { LOG_RING_MAX, countByLevel, entriesToText, pushRing, redactObject } fro
 import type { LogEntry, LogLevel } from '~/utils/mp/logFormat'
 import { buildHeartbeatData, newEventId, reportDiagEvent } from '~/composables/useDiagEventReporter'
 import { useRealState } from '~/composables/real/state'
-import { useMpReal } from '~/composables/useMpReal'
+/**
+ * 🆕 2026-12-09（ERROR.md E124「正本清源」）：门禁 / 选线走**共享派生出口**。
+ * ⛔ 本文件的 `liveHeartbeatData()` 是**定时器**（每 45 s）调进来的，**绝不能**在那里实例化
+ * `useMpReal()`：那会注册 `onMounted` / `onUnmounted` 并建 `watch` ⇒ 无组件实例 ⇒
+ * 每 tick 一对 Vue 警告 + watcher 永不回收（现场见 `logs/2026-12-08-session-handover-glass-nav.md` §二）。
+ * 源码级守卫见 `scripts/check-wiring.mjs` 的 R16。
+ */
+import { useRealDerived } from '~/composables/real/derived'
 
 const STORAGE_KEY = 'totoro_event_logs_v1'
 
@@ -129,7 +136,7 @@ export const logError = (cat: string, msg: string, data?: Record<string, unknown
  * ## 为什么放在这里（而不是诊断卡片里）
  * 复验实测：卡片只在点「开始记录」时装心跳，且**切页/卸载后没人重装** ⇒ 刷新后心跳停摆、
  * 包里看不到"结算/提交之后"的状态（正是最要紧的那段）。
- * 这里用的是**单例状态**（`useRealState()` / `useMpReal()` 都是 SPA 单例，不依赖任何组件实例）
+ * 这里用的是**单例状态**（`useRealState()` / `useRealDerived()` 都只碰 `useState`，不依赖组件实例）
  * ⇒ 诊断页刷新后仍可用、**离开诊断页去别的页面也照常上报**。
  *
  * ⚠️ 每次调用**现算**（不是缓存快照）⇒ 定时器拿到的是"此刻"的任务/线路/门禁/页面；
@@ -138,13 +145,16 @@ export const logError = (cat: string, msg: string, data?: Record<string, unknown
 export function liveHeartbeatData(): Record<string, string | number | boolean | null> {
   const real = useRealState()
   /**
-   * ⚠️ `useMpReal()` 在这里是**函数体内**才调用（不是模块顶层）⇒ 即使 `useEventLog` 与 `real/submit`
-   * 之间存在模块循环，运行时也不会撞上"未初始化"（函数体执行时模块早已求值完）。
+   * ⚠️ 门禁与选线取**共享派生出口**（`real/derived.ts`），**不是** `useMpReal()`：
+   * 本函数由 `installHeartbeat()` 的定时器驱动（页面打开时先立刻发一份、之后每 45 s 一份），
+   * 那里**没有组件实例** ⇒ `useMpReal()` 会注册 `onMounted`/`onUnmounted` 并建 `watch`
+   * ⇒ 每 tick 一对 Vue 警告 + watcher 永不回收（2026-12-09 修，ERROR.md E124 正本清源）。
+   * `selectedLine` / `gateStatus` 与页面读的是**同一份** `useState` 单例，语义与字段一字未变。
    */
-  const realData = useMpReal()
+  const { gateStatus, selectedLine } = useRealDerived()
   const rawTask = real.task.value && typeof real.task.value === 'object' ? (real.task.value as Record<string, unknown>) : null
   const runPoints = rawTask && Array.isArray(rawTask.runPointList) ? (rawTask.runPointList as unknown[]).length : 0
-  const gate = realData.gateStatus.value
+  const gate = gateStatus.value
   return buildHeartbeatData({
     page: typeof window !== 'undefined' ? window.location.pathname : '',
     task: rawTask
@@ -155,7 +165,7 @@ export function liveHeartbeatData(): Record<string, string | number | boolean | 
           runPointListCount: runPoints,
         }
       : null,
-    line: { selectedId: String(realData.selectedLine.value?.pointId ?? ''), required: runPoints > 0 },
+    line: { selectedId: String(selectedLine.value?.pointId ?? ''), required: runPoints > 0 },
     gate: { allow: gate?.allow ?? null, warnings: [], blockedBy: String(gate?.blockedBy ?? '') },
     status: { realStatus: String(real.status.value ?? ''), restoredAt: Number(real.loadedAt.value ?? 0) },
   })

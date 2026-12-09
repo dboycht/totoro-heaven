@@ -43,8 +43,11 @@ export default defineNuxtPlugin((nuxtApp) => {
      * 卡里那份定时器会随卸载消失，刷新/切页后也没人重装 ⇒ 实测"刷新后 100 秒零新增"、
      * 包里看不到结算/提交之后的状态（正是最要紧的那段）。
      *
-     * 这里用**单例状态** `liveHeartbeatData()`（`useRealState` / `useMpReal` 都是 SPA 单例，
-     * 不依赖组件实例）⇒ 任何页面、刷新之后都能上报；`installHeartbeat()` 幂等，重复调用安全；
+     * 这里用**单例状态** `liveHeartbeatData()`（只碰 `useState`：`useRealState` / `useRealDerived`
+     * 都**不依赖组件实例**，见 `composables/real/derived.ts`）⇒ 任何页面、刷新之后都能上报；
+     * ⚠️ 这里的定时器**不许**调到会注册生命周期或 watcher 的组装器（如 `useMpReal()`）——
+     * 那正是 2026-12-08 查出来的 watcher 泄漏（每 45 s 一对 Vue 警告）；守卫见 check-wiring R16。
+     * `installHeartbeat()` 幂等，重复调用安全；
      * 心跳**只跟着记录窗口走**：没有窗口时端点回 `ok:false`（不报错），结束时界面调 `stopHeartbeat()`。
      */
     installHeartbeat(liveHeartbeatData)

@@ -16,9 +16,7 @@ import { dailyQuotaNotice, isQuotaMarkActive } from '~/utils/mp/dailyQuota'
 // 🆕 2026-10-07（实测事故）：待补交轨迹的说明文案
 import { pendingDetailSummary } from '~/utils/mp/pendingDetail'
 // 🔴 2026-09-23（pre3）：任务号走兜底链（厂商响应可能只有 paperId/id，没有 taskId）
-import { routeRequirementOf, taskPaperIdOf } from '~/utils/mp/taskShape'
-// 🆕 2026-09-23（pre3）：门禁要判"本机有没有可用几何" ⇒ 与跑步页/引擎**同一处判据**
-import { freeRouteGeometryChoice } from '~/utils/mp/trackLibrary'
+import { taskPaperIdOf } from '~/utils/mp/taskShape'
 import { looksLikeEnvelope, maskToken, normalizeCachePayload, restorePatchOf, serializeCachePayload, shouldAutoRestoreFromCache, type RealCachePayload } from '~/utils/mp/realCache'
 // 🆕 2026-09-22（issue #12 的正解）：`getSunrunPaper` 的**解包兜底**（规格没命中时任务本体可能在别的层）
 import { resolvePaperTask, type PaperTaskResolution } from '~/utils/mp/taskUnpack'
@@ -29,7 +27,6 @@ import { buildLastKnown, clearLastKnown, saveLastKnown } from '~/utils/mp/diagLa
 // 🆕 2026-09-23（用户要求 2️⃣）：门禁/本地判定拦下提交时**显式上报**（诊断包里"明写的事实"）
 import { clearStoredEvents, reportBlocked } from '~/composables/useDiagEventReporter'
 import {
-  evaluateRunGate,
   findVerifiedSchool,
   isSharedDomain,
   nonSharedDomainMessage,
@@ -37,6 +34,9 @@ import {
 } from '~/utils/mp/schoolGate'
 import { logError, logInfo, logWarn, useEventLog } from '../useEventLog'
 import { TASK_CACHE_KEY, useRealState } from './state'
+// 🆕 2026-12-09（ERROR.md E124 正本清源）：门禁 / 选线 / 本机几何三态的**共享派生出口**
+// —— 心跳定时器也读它（那条路径不许实例化 `useMpReal()`）；判据见 `derived.ts` 文件头与 check-wiring R16
+import { useRealDerived } from './derived'
 
 /**
  * 🔴🔴 2026-09-24（用户实测：`getCameraConfig` 在 **0.21 秒内被打了 21 次**，同一 lineId、全部 200）
@@ -86,8 +86,6 @@ export function useMpRealData() {
   // `setToken` 用于「恢复上次会话」时把缓存里的 token 写回会话（重建会话并落盘）
   const { session, clearSession, setToken } = useMpSession()
   const { setTask, setLines, task: currentTask, run, demoMode, disableDemo, clearLocalData } = useMpDemo()
-  // 🆕 2026-09-23（pre3）：门禁的 `localGeometryReady` 要读本机路线库（与跑步页同一份状态）
-  const lib = useTrackLibrary()
 
   const {
     profile,
@@ -124,25 +122,12 @@ export function useMpRealData() {
   } = useRealState()
 
   /**
-   * 🆕 2026-10-08：**"本机几何可用吗"的唯一出口**（三态）。
-   *
-   * 抽出来是因为它现在有**两个消费方**，而它们**必须同源**（否则诊断包里"当时的门禁终值"
-   * 会与真实那次判得不一样 —— 那正是"诊断包第 3 个发现"的残余部分）：
-   *   ① `evaluateRunGate()` 的入参（真实门禁）；
-   *   ② 写进 `localStorage` 的"最近已知状态"（`buildLastKnown`，用于事后复盘）。
-   * ⚠️ 定义位置必须在 `useRealState()` 解构**之后**（它要用 `task`，放前面会踩 TDZ）。
-   * 🔴 三态口径（2026-09-25 修）：本机库**还没装载**时返回 `undefined`（**未知 ⇒ 不记也不拦**）——
-   *    老写法用 `Boolean(...)` 把"没装载"压成 `false` ⇒ 工作台刚读完数据那一刻必然记一条
-   *    `no_local_geometry`（而他库里明明有几何）⇒ 严格模式下就是**误拦**（`DEVELOPMENT.md` §39.3 第 2 条）。
+   * 🆕 2026-12-09（ERROR.md E124 正本清源）：门禁 / 选线 / 本机几何三态改从**共享派生出口**
+   * `./derived.ts` 取 —— 定义搬走是为了让**无组件实例**的定时器路径（诊断心跳）也能读到
+   * **同一个**值，而不必从定时器里实例化 `useMpReal()`（那会注册生命周期 + 漏 watcher）。
+   * 三态口径（`undefined` = 本机库还没装载 ⇒ 未知 ⇒ 不记也不拦）与判据**逐字未变**，说明见 `derived.ts`。
    */
-  const localGeometryReady = computed<boolean | undefined>(() =>
-    lib.loaded.value
-      ? Boolean(
-          // ⚠️ 任务"身份"走兜底链（有的响应没有 `taskId`，只有 `id`/`paperId`）
-          freeRouteGeometryChoice(lib.entries.value, task.value, lib.freeRouteChoiceFor(taskPaperIdOf(task.value))).entry,
-        )
-      : undefined,
-  )
+  const { selectedLine, localGeometryReady, gateStatus } = useRealDerived()
 
   // 只在客户端读一次缓存的元信息（用于显示"恢复上次任务"入口 / 自动恢复的判据）
   // ⚠️ 注意：本行**只同步界面状态**，不动任务；真正的自动恢复入口是下面的 `autoRestoreFromCache()`
@@ -874,12 +859,6 @@ export function useMpRealData() {
   /** 界面按钮用：强制重查「当前选中线路」的摄像头杆开关（失败不再永久卡住） */
   const retryCameraFlag = (): Promise<void> => refreshCameraFlag(String(run.value.lineId || ''), true)
 
-  /** 当前选中线路对象（门禁需要它的 pointId） */
-  const selectedLine = computed<MpRunLine | undefined>(() =>
-    (task.value?.runPointList ?? []).find((l) => String(l.pointId) === String(run.value.lineId)) ??
-    (task.value?.runPointList ?? [])[0],
-  )
-
   /**
    * **自动确保**「当前选中线路」的摄像头杆开关已读取（幂等 + 覆盖所有进入路径）。
    *
@@ -918,51 +897,9 @@ export function useMpRealData() {
   })
 
   /**
-   * 开跑前门禁的实时状态（**界面用它禁用「真实提交」按钮并说明原因**）。
-   * 与 `submitRealRun` 内那道门禁调用同一个纯函数，保证"按钮说能点"与"点了真能提交"一致。
+   * ⚠️ `gateStatus`（开跑前三合一否决门禁）已搬到 `./derived.ts` 的 `useRealDerived()`（2026-12-09）——
+   * 定义搬走只是为了让**无组件实例**的心跳定时器也能读到同一个门禁值，表达式与入参一字未改。
    */
-  const gateStatus = computed(() =>
-    evaluateRunGate({
-      schoolCode: profile.value?.schoolCode,
-      switches: switches.value,
-      line: selectedLine.value,
-      cameraFlag: cameraFlag.value,
-      cameraFlagLineId: cameraFlagLineId.value,
-      /**
-       * 🆕 2026-09-22（issue #12）：**本任务是否要求指定线路** —— 判据收口到纯函数
-       * `routeRequirementOf()`（`utils/mp/taskShape.ts`，有单测）。
-       *
-       * 为什么不传就会误拦：任务本身**服务端未下发线路**（`runPointList` 缺失/为空，如"研途健行"）时，
-       * `selectedLine` 必然是空的 ⇒ 门禁判 `camera_unknown`（"尚未选择跑步线路"）⇒ 真实提交永远灰着。
-       * 而"没选线路"在这里是**必然结果**，不是用户的疏忽 —— 那是我们自己造出来的一个要求。
-       * ⚠️ 传 `false` 只放宽"线路"这一条：开关/人脸/抽查/夜间一律照旧拦（见 `evaluateRunGate`）。
-       */
-      lineRequired: routeRequirementOf(task.value).kind === 'line',
-      /**
-       * 🆕 2026-09-23（pre3）：**本机有没有可用的本机路径几何**（只有"服务端未下发线路"的任务才有意义）。
-       * 判据与跑步页/引擎**同一处**：`freeRouteGeometryChoice()`（算法层）⇒ 界面那条"一键去画一条"的提示
-       * 与门禁的 `no_local_geometry` 警告不会分叉。
-       *
-       * 🔴 2026-09-25 修复（诊断包实测，见 `DEVELOPMENT.md` §39.3 第 2 条）：**改成三态** ——
-       * `lib.loaded` 为假（本机库**还没装载**）时传 `undefined`（**未知 ⇒ 不记也不拦**）。
-       * 老写法用 `Boolean(...)` 把"没装载"也压成 `false` ⇒ 在工作台读数据那一刻**必然**记一条
-       * `no_local_geometry`（而他库里明明有 1 条 `local:free`）⇒ 严格模式下就是**误拦**。
-       *
-       * 🆕 2026-10-08：表达式**收口到 `localGeometryReady` computed**（此前这里是第二份副本，
-       * 与"最近已知状态"那份可能分叉 ⇒ 诊断包复盘会与当时判得不一样）。
-       */
-      localGeometryReady: localGeometryReady.value,
-
-      /**
-       * ⚠️ 必须带上**本次跑步类型**（2026-09-18 自由跑落地）：
-       * 自由跑不选线路、也不校验"开场人脸/随机抽查/摄像头杆"（厂商的自由跑**不打卡**）。
-       * 不带这个参数时 `line` 恒为空 ⇒ 门禁判 `camera_unknown` ⇒ "真实提交"按钮永远灰着。
-       */
-      runType: run.value.runType === 0 ? 0 : 1,
-      // ⚠️ 依赖 clockTick：门禁里的"夜间停用（22:30~06:00）"要能**随时间自动刷新**（每 30 秒）
-      now: new Date(clockTick.value),
-    }),
-  )
 
   /**
    * 🆕 2026-10-07（用户要求）：**服务端已说"今日该任务次数已达上限"** ⇒ 真实提交入口标灰 + 就地说明。

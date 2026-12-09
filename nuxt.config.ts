@@ -31,7 +31,10 @@ function reactTsxPlugin() {
         sourcemap: true,
         sourcefile: file,
       })
-      return { code: out.code, map: out.js }
+      // ⚠️ 2026-12-09（`nuxi typecheck` 查出）：原写 `map: out.js` —— esbuild 的 `TransformResult`
+      //    只有 `.code` / `.map`（**没有 `.js`**）⇒ 那是个静默的**源映射丢失** bug（`map` 恒为 undefined）。
+      //    正确取值就是 `out.map`（JSON 字符串，Vite 的 `SourceMapInput` 收字符串）。
+      return { code: out.code, map: out.map }
     },
   }
 }

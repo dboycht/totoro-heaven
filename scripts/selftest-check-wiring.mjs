@@ -28,6 +28,11 @@ const NEEDED = [
   'composables/real/state.ts',
   'composables/real/data.ts',
   'composables/real/submit.ts',
+  // ⚠️ 2026-12-09（ERROR.md E124 正本清源）：门禁/选线搬到 derived.ts，且 R16 要读心跳数据源
+  //    （`composables/useEventLog.ts`）⇒ 副本里必须一并存在，否则基线副本会报"文件不存在"
+  //    （自测会把这误报成"守卫失效"）。
+  'composables/real/derived.ts',
+  'composables/useEventLog.ts',
   'composables/useMpDemo.ts',
   // ⚠️ 本次结构整理：演示/跑步机链路已拆为 组装器 + demo/{state,records,runner}.ts；
   //    这几个文件检查器**也要读**（E33 守卫 / 报文构造出口），副本里必须一并存在。
@@ -458,6 +463,20 @@ try {
     if (code === 0) failures.push('建场次被排到落盘之后，但检查器仍然通过（建场次顺序守卫失效）')
     else if (!out.includes('顺序错误')) failures.push(`报错信息不是预期的：\n${out}`)
   }
+  // ---------- 注入 21：心跳（定时器路径）又去实例化组件级组装器（R16，2026-12-09 新加）----------
+  // 模拟"有人图省事又写回 `useMpReal()`"：那个组装器会注册 onMounted/onUnmounted 与 watch，
+  // 而心跳是定时器驱动的（无组件实例）⇒ 每 45 s 一对 Vue 警告 + watcher 永不回收。R16 必须报出来。
+  {
+    const dir = copyBase()
+    const file = join(dir, 'composables/useEventLog.ts')
+    const text = readFileSync(file, 'utf8')
+    const injected = text.replace('const real = useRealState()', 'const real = useRealState()\n  void useMpReal()')
+    if (injected === text) failures.push('注入 21：useEventLog.ts 里找不到 `const real = useRealState()`（自测需同步更新）')
+    writeFileSync(file, injected, 'utf8')
+    const { code, out } = run(dir)
+    if (code === 0) failures.push('心跳又实例化 useMpReal()，但检查器仍然通过（R16 守卫失效）')
+    else if (!out.includes('useMpReal')) failures.push(`报错信息不是预期的：\n${out}`)
+  }
 } finally {
   rmSync(sandbox, { recursive: true, force: true })
 }
@@ -469,11 +488,12 @@ if (failures.length) {
   process.exit(1)
 }
 console.log(
-  '✅ 自测通过：基线通过、22 类注入（E33 复发 / **客户端绕过唯一写出口（自发票据）** / ' +
+  '✅ 自测通过：基线通过、23 类注入（E33 复发 / **客户端绕过唯一写出口（自发票据）** / ' +
     '**客户端又把建场次搬回浏览器** / **服务端作业两次写顺序反了** / 顺序错乱 / 绕过明细构造器 / 绕过成绩构造器 / 纯逻辑层拉框架 / ' +
     '代理重复声明前缀 / 模板裸取可空状态 / 空 catch / 夜间限制套回「开始跑步」/ 提示退回字符串注入键 / ' +
     'kebab 绑定丢 prop / **开始跑步不再要求已配置跑道** / **dev 少了 host** / **本机回调写死地址族** / ' +
     '**`.ps1` 丢 BOM** / **报文里塞了本机几何** / **把在途输入直接写进落盘作业（R15 落盘边界）** / ' +
-    '**启动作业端点不等建场次（R2c）** / **服务端先落盘后建场次**）都被抓到且退出码非 0，' +
+    '**启动作业端点不等建场次（R2c）** / **服务端先落盘后建场次** / ' +
+    '**心跳又实例化组件级组装器（R16）**）都被抓到且退出码非 0，' +
     '且"写了 v-if 守卫"的反向用例不会被误报。',
 )

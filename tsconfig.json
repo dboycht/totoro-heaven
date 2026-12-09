@@ -4,8 +4,17 @@
   "//3": "git 排除、里面全是临时 .mjs）也被 `nuxi typecheck` 扫到，于是**任何语法错的临时脚本都会让",
   "//4": "`npm run verify` 变红**（实测复现：在 _mp-analyze/scratch/ 放一个 `const x = {{{` ⇒ error TS1136）。",
   "//5": "这里只排除确属工具产物的目录，源码目录一个都不排除。",
+  "//6": "glass/ 是**逐字拷贝**的上游 React 库（MIT）；不纳入 typecheck 根集合以免拖慢/误报。",
+  "//7": "注意 exclude 只影响「从哪些文件开始扫」：真正 import 它时，被引用的文件照样会被检查。",
+  "//8": "🆕 2026-12-09：本仓的 .tsx **只有 React**（上游玻璃库 + 顶栏玻璃岛）⇒ 下面 JSX 按 React 解析。",
+  "//9": "原先继承 .nuxt/tsconfig.json 的 `jsx: preserve` + `jsxImportSource: vue` ⇒ 被组件注册表传递引用进来",
+  "//10": "的 .tsx 全按 Vue JSX 查（`nuxi typecheck` 报 93 条 className / strokeWidth 类误报）。",
+  "//11": "`moduleResolution: Node` 也解析不了 `@ui-sdk/react/segmented-control` 这类子路径 ⇒ 改 bundler（与 Vite 一致）。",
   "extends": "./.nuxt/tsconfig.json",
   "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "moduleResolution": "bundler",
     "strict": true,
     "noImplicitAny": false,
     "baseUrl": ".",
@@ -15,7 +24,5 @@
     }
   },
   "include": ["./**/*", ".nuxt/nuxt.d.ts"],
-  "//6": "glass/ 是**逐字拷贝**的上游 React 库（MIT），当前零引用；不纳入 typecheck 根集合以免拖慢/误报。",
-  "//7": "注意 exclude 只影响「从哪些文件开始扫」：真正 import 它时，被引用的文件照样会被检查。",
   "exclude": ["_mp-analyze", "dist", "node_modules", ".output", ".mp-test-build", "glass"]
 }
