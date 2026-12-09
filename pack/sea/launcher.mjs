@@ -476,21 +476,85 @@ async function extractAssets() {
       /* 尽力而为：删不掉（例如被占用）也不影响本次启动，继续解包覆盖即可 */
     }
   }
-  // 压缩包按 PID 独立命名（E90）：并发实例互不覆盖；顺手清掉别的实例留下的旧包
+  /**
+   * 压缩包必须**全局唯一命名**，且**绝不删别人正在用的包**。
+   *
+   * 实测（2026-12-09，用户 Windows 报）：同一条 EXE 连开几次，偶发
+   * `TAR_ABORT / incorrect data check`（gzip CRC 对不上）后直接退出，**原样再开一次就好**。
+   * 旧写法有两处隐患：
+   *   ① 解包**之前**把目录里其它 `app-<pid>.tar.gz` 一并删掉 —— 只要两个实例短暂共存
+   *      （上一个被 `taskkill /F` 还没散干净、或 PID 复用），就可能删掉/截断**正在被读取**的包；
+   *   ② 只按 PID 命名 ⇒ 复用 PID 时会撞上上一次留下的半截文件。
+   * 现在：唯一名字（PID + 时间 + 随机）+ 写完校验长度 + 解包失败**自动重写重试一次**；
+   * 清理只清"久未改动"的旧包（一次解包不到 1 s，10 分钟阈值足够安全），不再"不是我的就删"。
+   */
   const buf = Buffer.from(getAsset(ASSET_KEY))
-  const archive = path.join(RUNTIME_DIR, `app-${process.pid}.tar.gz`)
-  for (const f of fs.readdirSync(RUNTIME_DIR)) {
-    if (/^app-\d+\.tar\.gz$/.test(f) && f !== `app-${process.pid}.tar.gz`) {
-      try {
-        fs.rmSync(path.join(RUNTIME_DIR, f), { force: true })
-      } catch {
-        /* 别的实例可能正在用，删不掉就算了 */
-      }
+  cleanStaleArchives()
+  const archive = writeArchive(buf)
+  try {
+    await tar.x({ file: archive, cwd: RUNTIME_DIR })
+  } catch (first) {
+    // 坏包也可能是磁盘/杀软瞬时干扰：重写一份再解，仍失败才认栽（把原始错误抛出去）
+    console.warn(`  ⚠ 解包失败（${first?.message ?? first}），重写压缩包重试一次…`)
+    const retry = writeArchive(buf)
+    try {
+      await tar.x({ file: retry, cwd: RUNTIME_DIR })
+    } finally {
+      rmQuiet(retry)
+    }
+  } finally {
+    rmQuiet(archive)
+  }
+}
+
+/** 旧包清理阈值：一次解包 < 1 s，10 分钟只可能是"上个实例留下的" */
+const ARCHIVE_TTL_MS = 10 * 60 * 1000
+
+function rmQuiet(p) {
+  try {
+    fs.rmSync(p, { force: true })
+  } catch {
+    /* 正在被别的实例读 / 已被删：都不影响本次启动 */
+  }
+}
+
+/**
+ * 清理**久未改动**的临时压缩包（含旧命名 `app-<pid>.tar.gz`）。
+ * ⚠️ 判据是 mtime 而不是"名字不是我的"——后者正是 2026-12-09 那个 `incorrect data check` 的成因。
+ */
+function cleanStaleArchives() {
+  let names = []
+  try {
+    names = fs.readdirSync(RUNTIME_DIR)
+  } catch {
+    return
+  }
+  const now = Date.now()
+  for (const f of names) {
+    if (!/^app-\d+(-\w+)?\.tar\.gz$/.test(f)) continue
+    const p = path.join(RUNTIME_DIR, f)
+    try {
+      if (now - fs.statSync(p).mtimeMs < ARCHIVE_TTL_MS) continue
+      fs.rmSync(p, { force: true })
+    } catch {
+      /* 正在用/已被删：跳过 */
     }
   }
-  fs.writeFileSync(archive, buf)
-  await tar.x({ file: archive, cwd: RUNTIME_DIR })
-  fs.rmSync(archive, { force: true })
+}
+
+/** 写一份唯一命名的压缩包并校验长度，返回路径（写不完整就再写一次，仍不对则明确报错） */
+function writeArchive(buf) {
+  const unique = `${process.pid}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+  const p = path.join(RUNTIME_DIR, `app-${unique}.tar.gz`)
+  fs.writeFileSync(p, buf)
+  if (fs.statSync(p).size !== buf.length) {
+    fs.writeFileSync(p, buf)
+    const again = fs.statSync(p).size
+    if (again !== buf.length) {
+      throw new Error(`临时压缩包写入不完整：期望 ${buf.length} 字节，实际 ${again} 字节（${p}）`)
+    }
+  }
+  return p
 }
 
 function openBrowserWhenReady() {
