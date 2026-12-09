@@ -7,8 +7,12 @@
         <span class="text-caption text-medium-emphasis">Totoro Heaven · 阳光跑助手</span>
       </v-app-bar-title>
 
-      <!-- 顶栏 7 个入口（2026-12-08 起改用上游玻璃库的 `Button`，见 `components/glass-nav/nav.tsx`）。
-           下面几条"为什么这么分组"的约定原样保留 —— 它们约束的是条目本身，与按钮长什么样无关：
+      <!-- 顶栏 7 个入口：外观按主题分岔（2026-12-09 修正）。
+             · 液态玻璃三档（`glass-light` / `glass-dark` / `glass-auto`）→ `GlassNavButtons`（上游玻璃 `Tabs`，
+               见 `components/glass-nav/nav.tsx`）—— 用户 2026-12-08 说的"按钮排观感不好，改成 tabs"是在玻璃主题下提的；
+             · 原版浅色 / 深色 → 原来的 `v-btn` 导航组（逐字恢复 2026-12-08 之前的观感，不含任何玻璃件）。
+           ⚠️ 这是修 "玻璃主题的观感改动被做成了全局改动" 那次的越界：顶栏曾无条件挂玻璃岛 ⇒ 原版主题也变了样。
+           下面几条"为什么这么分组"的约定与外观无关，两种外观都成立：
              · 跑步：2026-09-20 起把「阳光跑 / 自由跑」并成一个分组，组内小标签各有独立 URL
                （`/runs/sunrun`、`/runs/freerun`）；旧地址 `/run`、`/freerun` 保留为跳转 ⇒ 旧书签不失效。
              · 早操签到：**常驻显示**（用户 2026-09-18 明确要求）—— 页面自身按服务端返回区分
@@ -16,7 +20,18 @@
              · 我的场地 / 数据：2026-09-20 由 4 个平级入口（跑道编辑 / 签到区域 / 记录 / 日志）收成 2 个分组，
                组内小标签各自有独立 URL（`/field/...`、`/data/...`），旧的 4 个路由仍保留跳转 ⇒ 旧书签不失效。
              · 鸣谢：2026-09-25 接进正式软件（以前只能直连 `/credits`）；页面是整屏"片尾式"名单。 -->
-      <GlassNavButtons :items="navItems" :active="activeNav" @go="goNav" />
+      <GlassNavButtons v-if="glassNav" :items="navItems" :active="activeNav" @go="goNav" />
+      <template v-else>
+        <v-btn to="/app" variant="text" prepend-icon="mdi-home-outline" class="text-none">工作台</v-btn>
+        <v-btn to="/runs" variant="text" prepend-icon="mdi-run-fast" class="text-none">跑步</v-btn>
+        <v-btn to="/morning-sign" variant="text" prepend-icon="mdi-clock-check-outline" class="text-none">
+          早操签到
+        </v-btn>
+        <v-btn to="/field" variant="text" prepend-icon="mdi-map-marker-radius" class="text-none">我的场地</v-btn>
+        <v-btn to="/data" variant="text" prepend-icon="mdi-database-outline" class="text-none">数据</v-btn>
+        <v-btn to="/version-info" variant="text" prepend-icon="mdi-image-multiple-outline" class="text-none">版本</v-btn>
+        <v-btn to="/credits" variant="text" prepend-icon="mdi-heart-outline" class="text-none">鸣谢</v-btn>
+      </template>
       <v-spacer />
 
       <!-- 🆕 2026-11-24（演示模式补齐）：演示态常驻标记 —— 之前只有跑步页有一枚 chip，
@@ -67,6 +82,7 @@
 <script setup lang="ts">
 import { useMpSession } from '~/composables/useMpSession'
 import type { GlassNavItem } from '~/components/glass-nav/nav'
+import { isGlassMode, useAppTheme } from '~/composables/useAppTheme'
 
 // 1.1.x 起唯一后端为微信小程序（wxxcx.xtotoro.com），会话由 mp_session 承载
 const { isLoggedIn, session } = useMpSession()
@@ -76,12 +92,18 @@ const { logoutAndClearSession } = useMpReal()
 const showSnackbar = useNotice()
 
 /**
- * 顶栏导航（2026-12-08 用户要求改用上游玻璃库的 `Button`）。
+ * 顶栏导航（条目定义在这里；**外观按主题分岔**，2026-12-09 修正）。
  *
- * 条目在这里一处定义：React 岛只负责画玻璃与回报点击（见 `components/glass-nav/nav.tsx`）。
+ * 玻璃三档（`glass-light` / `glass-dark` / `glass-auto`）才挂 React 玻璃岛（上游 `Tabs`）：
+ * 用户 2026-12-08 说的"按钮排观感不好，改成 tabs"是在**液态玻璃主题**下提的，不是要改原版主题。
+ * 原版浅色 / 深色继续用 `v-btn` 导航组 —— 外观与 2026-12-08 之前一致。
+ *
+ * 条目只在这一处定义：玻璃岛只负责画玻璃与回报点击（见 `components/glass-nav/nav.tsx`）。
  * `active` 用**最长前缀命中**判定 —— 分组页（`/runs/...`、`/data/...`）下小标签切换时，
- * 顶栏仍应停在所属分组上（与原先 `v-btn to=` 的 active 观感一致）。
+ * 顶栏仍应停在所属分组上（与 `v-btn to=` 的 active 观感一致）。
  */
+const { mode: themeMode } = useAppTheme()
+const glassNav = computed(() => isGlassMode(themeMode.value))
 const router = useRouter()
 const route = useRoute()
 const navItems: GlassNavItem[] = [
