@@ -151,7 +151,7 @@ export default defineNuxtConfig({
        */
       script: [
         {
-          innerHTML: `(function(){try{var k='totoro_theme_mode_v1';var m=localStorage.getItem(k)||'dark';var g=m.indexOf('glass-')===0;var b=g?(m==='glass-auto'?'system':m.slice(6)):m;var d=b==='system'?window.matchMedia('(prefers-color-scheme: dark)').matches:b==='dark';var r=d?'dark':'light';var e=document.documentElement;e.dataset.theme=r;if(d){e.classList.add('dark')}if(g){e.classList.add('glass')}e.style.colorScheme=r}catch(_){}})()`,
+          innerHTML: `(function(){try{var k='totoro_theme_mode_v1';var m=localStorage.getItem(k)||'dark';if(m==='glass-dark'){m='dark'}else if(m==='glass-auto'){m='system'}var g=m==='glass-light';var b=g?'light':m;var d=b==='system'?window.matchMedia('(prefers-color-scheme: dark)').matches:b==='dark';var r=d?'dark':'light';var e=document.documentElement;e.dataset.theme=r;if(d){e.classList.add('dark')}if(g){e.classList.add('glass')}e.style.colorScheme=r}catch(_){}})()`,
         },
       ],
       meta: [

@@ -31,6 +31,8 @@ import {
   shouldUseKeepalive,
   type StoreOp,
 } from '~/utils/mp/localStore'
+// 🆕 2026-12-09：灌入完成后"重放主题"（修冷启动首屏不套玻璃；见下方插件的说明）
+import { repaintThemeFromStorage } from '~/composables/useAppTheme'
 
 /** API 路径（只本机可访问，见 `server/api/local/storage/*`） */
 const ALL_PATH = '/api/local/storage/all'
@@ -234,6 +236,16 @@ export default defineNuxtPlugin(() => {
     if (import.meta.dev && (r.written || r.merged)) {
       console.info(`[local-store] bootstrap ${r.action}${r.reason ? `(${r.reason})` : ''} written=${r.written} merged=${r.merged}`)
     }
+    /**
+     * 🆕 2026-12-09（win 报的冷启动缺陷）：灌入之后**重放一次主题**。
+     *
+     * 为什么必须放在这里：`useAppTheme` 的 `mode` 初值在**模块求值期**读 localStorage，
+     * 比本插件的同步灌入更早；新 profile / 换端口 / 清站点数据时那一刻缓存是空的
+     * ⇒ 首屏只画了默认深色、没上玻璃（刷新一次才对）。灌完就重读 + 上色，首帧即正确。
+     * ⚠️ 用 `repaintThemeFromStorage()`（**不走** `setThemeMode`）——冷启动不该放切换动画。
+     */
+    const themeReapplied = repaintThemeFromStorage()
+    if (import.meta.dev && themeReapplied) console.info('[local-store] 主题已按磁盘偏好重放')
   } catch {
     /* 存储增强失败绝不能挡住应用启动 */
   }

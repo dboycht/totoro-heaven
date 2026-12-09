@@ -83,8 +83,8 @@ const groups: { title: string; items: Option[] }[] = [
     title: '液态玻璃',
     items: [
       { value: 'glass-light', title: '液态玻璃浅色', hint: '半透明面板 + 彩色光斑壁纸', icon: 'mdi-blur', test: true },
-      { value: 'glass-dark', title: '液态玻璃深色', hint: '深色玻璃，夜里不刺眼', icon: 'mdi-blur', test: true },
-      { value: 'glass-auto', title: '液态玻璃自动切换', hint: '跟随系统的玻璃皮肤', icon: 'mdi-blur-radial', test: true },
+      // ⚠️ 2026-12-09 用户口径：暗色玻璃与暗色自动切换**先不做**，两个选项已移除
+      //    （旧值由 `useAppTheme.normalizeThemeMode()` 迁移：glass-dark → dark、glass-auto → system）
     ],
   },
 ]

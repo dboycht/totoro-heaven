@@ -18,6 +18,10 @@ import type { ThemeInstance } from 'vuetify'
 // 🆕 2026-12-09：切到「液态玻璃浅色」时的整页扫过（kit 的 sweepPage 薄封装）
 import { sweepToGlassLight } from '~/glass/theme-sweep'
 
+/**
+ * 六档全部保留在**类型**里只为兼容旧值（`glass-dark` / `glass-auto` 已从菜单移除，2026-12-09 用户口径：
+ * "暗色玻璃与暗色自动切换先不做，把那两个选项删掉"）。菜单只提供 `OFFERED_MODES` 那 4 档。
+ */
 export type ThemeMode = 'light' | 'dark' | 'system' | 'glass-light' | 'glass-dark' | 'glass-auto'
 export type ResolvedTheme = 'light' | 'dark'
 
@@ -27,10 +31,23 @@ export const THEME_MODE_KEY = 'totoro_theme_mode_v1'
 /** 系统深色判据 */
 const DARK_MEDIA = '(prefers-color-scheme: dark)'
 
-const MODES: ThemeMode[] = ['light', 'dark', 'system', 'glass-light', 'glass-dark', 'glass-auto']
+/** 菜单里真正提供的档位（`cycleThemeMode()` 也按它轮换） */
+const OFFERED_MODES: ThemeMode[] = ['light', 'dark', 'system', 'glass-light']
+
+/**
+ * 旧档位的迁移（2026-12-09 起菜单只剩液态玻璃浅色）：
+ * 磁盘/缓存里残留的 `glass-dark` → `dark`、`glass-auto` → `system`。
+ * 为什么不直接当无效值丢掉：用户之前确实选过，静默回落到默认深色会让他以为"设置丢了"；
+ * 按"去掉玻璃、保留深浅/跟随"映射，观感最接近他当初选的那一档。
+ */
+export function normalizeThemeMode(m: ThemeMode): ThemeMode {
+  if (m === 'glass-dark') return 'dark'
+  if (m === 'glass-auto') return 'system'
+  return m
+}
 
 export function isThemeMode(v: unknown): v is ThemeMode {
-  return typeof v === 'string' && (MODES as string[]).includes(v)
+  return typeof v === 'string' && (['light', 'dark', 'system', 'glass-light', 'glass-dark', 'glass-auto'] as string[]).includes(v)
 }
 
 /** 液态玻璃皮肤（`glass-*`）。玻璃只是"皮肤"，底层仍是 light / dark 两套主题。 */
@@ -54,7 +71,8 @@ function readMode(): ThemeMode {
   if (typeof window === 'undefined') return 'dark'
   try {
     const v = window.localStorage.getItem(THEME_MODE_KEY)
-    return isThemeMode(v) ? v : 'dark'
+    // 旧值（glass-dark / glass-auto）在这里就地迁移，见 `normalizeThemeMode`
+    return isThemeMode(v) ? normalizeThemeMode(v) : 'dark'
   } catch {
     return 'dark'
   }
@@ -180,12 +198,34 @@ export function setThemeMode(next: ThemeMode, control?: Element | null): void {
 }
 
 /**
+ * 🆕 2026-12-09（win 报的**冷启动首屏不套玻璃**）：**重新从 localStorage 读一次偏好并上色**。
+ *
+ * 解决的首屏竞态：`mode` 的初值在**模块求值期**读出，而磁盘真源（`data/store.json`）是由
+ * `plugins/local-store.client.ts` 用同步 XHR **在其后**灌进 localStorage 的 ——
+ * 新 profile / 换端口 / 清站点数据时，模块求值那一刻 localStorage 还是空的
+ * ⇒ 首屏按默认深色画（`nuxt.config.ts` head 里那段首帧内联脚本同样只读一次，也拿不到磁盘值）。
+ * 灌入完成后由那个插件调用本函数，首帧就能与偏好一致。
+ *
+ * ⚠️ 三条纪律：
+ *   · **不走 `setThemeMode()`** —— 那会触发"切到玻璃浅色"的整页扫过；冷启动不该放动画；
+ *   · 值没变就什么都不做（`return false`），避免多一次无谓的 Vuetify 主题切换；
+ *   · **不写回** localStorage/磁盘（值本来就来自它们）。
+ */
+export function repaintThemeFromStorage(): boolean {
+  const next = readMode()
+  if (next === mode.value) return false
+  mode.value = next
+  paint()
+  return true
+}
+
+/**
  * 三种模式依次轮换：浅色 → 深色 → 跟随系统 → 浅色。
  * 图标/菜单的快捷入口用它（比三个按钮省地方）。
  */
 export function cycleThemeMode(): void {
-  const i = MODES.indexOf(mode.value)
-  setThemeMode(MODES[(i + 1) % MODES.length]!)
+  const i = OFFERED_MODES.indexOf(mode.value)
+  setThemeMode(OFFERED_MODES[(i + 1) % OFFERED_MODES.length]!)
 }
 
 /**

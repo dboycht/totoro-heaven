@@ -8,7 +8,7 @@
       </v-app-bar-title>
 
       <!-- 顶栏 7 个入口：外观按主题分岔（2026-12-09 修正）。
-             · 液态玻璃三档（`glass-light` / `glass-dark` / `glass-auto`）→ `GlassNavButtons`（上游玻璃 `Tabs`，
+             · 液态玻璃（2026-12-09 起菜单只提供浅色一档 `glass-light`）→ `GlassNavButtons`（上游玻璃 `Tabs`，
                见 `components/glass-nav/nav.tsx`）—— 用户 2026-12-08 说的"按钮排观感不好，改成 tabs"是在玻璃主题下提的；
              · 原版浅色 / 深色 → 原来的 `v-btn` 导航组（逐字恢复 2026-12-08 之前的观感，不含任何玻璃件）。
            ⚠️ 这是修 "玻璃主题的观感改动被做成了全局改动" 那次的越界：顶栏曾无条件挂玻璃岛 ⇒ 原版主题也变了样。
@@ -94,7 +94,7 @@ const showSnackbar = useNotice()
 /**
  * 顶栏导航（条目定义在这里；**外观按主题分岔**，2026-12-09 修正）。
  *
- * 玻璃三档（`glass-light` / `glass-dark` / `glass-auto`）才挂 React 玻璃岛（上游 `Tabs`）：
+ * 玻璃主题（当前只有 `glass-light` 一档；`glass-dark` / `glass-auto` 2026-12-09 已从菜单移除）才挂 React 玻璃岛（上游 `Tabs`）：
  * 用户 2026-12-08 说的"按钮排观感不好，改成 tabs"是在**液态玻璃主题**下提的，不是要改原版主题。
  * 原版浅色 / 深色继续用 `v-btn` 导航组 —— 外观与 2026-12-08 之前一致。
  *
