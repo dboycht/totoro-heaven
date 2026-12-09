@@ -131,7 +131,15 @@ function pushToDisk(op: StoreOp): void {
        * 于是"导入成功、重启后没了"。大对象必须走普通 fetch。
        */
       keepalive: shouldUseKeepalive(body),
-    }).catch(() => {})
+    })
+      /**
+       * 🆕 2026-12-09：**必须消费掉响应体**。只 `catch` 不看 body 时，这条请求在浏览器里
+       * 一直处于"未完成"状态（实测：一个页面刚加载就有 4 条 `storage/set` 挂着不动），
+       * 于是任何 `waitUntil: 'networkidle2'` 的探针都会等到 30 s 超时；长开会话还会堆连接。
+       * 读掉 body 只丢结果，不影响"写盘失败下次变更再写"的语义。
+       */
+      .then((r) => r.text())
+      .catch(() => {})
   } catch {
     /* 网络层都不可用：下一次变更会再写 */
   }
@@ -212,7 +220,10 @@ function mergeIntoDisk(add: Record<string, string>): void {
       body,
       // 与写穿同一条判据：超 64 KiB 带 keepalive 会被浏览器拒发（路线库就超）
       keepalive: shouldUseKeepalive(body),
-    }).catch(() => {})
+    })
+      // 同 `pushToDisk`：响应体一定要读掉，否则请求一直挂着（networkidle 探针会假超时）
+      .then((r) => r.text())
+      .catch(() => {})
   } catch {
     /* 下次启动会再补 */
   }
