@@ -164,3 +164,30 @@ html.glass {
 .glass-slider--off {
   opacity: 0.4;
 }
+
+/*
+ * 玻璃下拉的长文本截断。
+ * 上游触发器与列表项都**不截断**，而 Vuetify 的 `v-select` 是省略号 —— 换过来之后，
+ * 「预设」那条选中值实测 466px（触发器文字区只有 276px）会把药丸撑破。
+ * 这里只补"截断"这一条，不动布局、颜色、内边距。
+ */
+[data-glass-host] [data-slot='select-value'],
+[data-glass-popup] [role='option'] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 玻璃下拉里的"分组标题"行（`components/RunWorkspace.vue` 的 `toGlassItems` 给它们占位值 `__group_<i>`）。
+ * 上游 `SelectItem` **没有把 `disabled` 渲染成属性**（实测列表项上没有 `data-disabled`，它自带那条
+ * `data-[disabled]:opacity-40` 因此不生效）⇒ 分组行会跟可选项长得一样、还能点。
+ * 这里按我们自己的占位前缀兜一道：压灰 + 不吃指针（它就是一行小标题，不是选项）。
+ */
+[data-glass-popup] [role='option'][id*='-option-__group_'] {
+  pointer-events: none;
+  opacity: 0.5;
+  font-weight: 500;
+  cursor: default;
+}

@@ -569,16 +569,17 @@
               ⇒ 该页不渲染它，只保留下面那条"服务端未下发线路"的说明与「本机路径」下拉。
               ⚠️ 官方线路任务（`routeIsFree === false`）与自由跑页逐字不变。
             -->
-            <v-select
+            <!-- 2026-12-10（用户口径）：右栏这几个下拉换成玻璃下拉（`GlassSelect`，台账 #8）。
+                 玻璃下拉没有"分组标题"，所以把 `toSelectItems` 里的分组项当作禁用项传下去（灰条，选不动）。 -->
+            <GlassSelect
               v-if="!isYtuTab"
-              v-model="run.lineId"
-              :items="lineItems"
-              item-title="title"
-              item-value="value"
+              :model-value="run.lineId"
+              :items="lineSelectItems"
               :label="routeIsFree ? '线路（服务端未下发线路 —— 本任务不指定路线）' : isFreeRun ? '线路（只影响本地轨迹几何）' : '线路（按校区自动分组，本校区优先）'"
               density="comfortable"
               :disabled="isBusy || routeIsFree"
               class="mb-2"
+              @update:model-value="onPickLine"
             />
             <!-- 🆕 2026-09-22（issue #12）：服务端**未下发线路**时把线路下拉停用，并改用下面的「本机路径」——
                  措辞只用客观事实（"未下发"），不写成"服务端不判路线"（我们无法证明服务端判定时怎么做）。 -->
@@ -593,16 +594,15 @@
               · 判据本体是算法层的 `resolvePresetForLine()`，跑步引擎调的是同一个函数。
               🔴 它只决定本机几何：提交报文一个字都不变（`lineId` 仍是地点的厂商线路 id）。
             -->
-            <v-select
+            <GlassSelect
               v-if="!isYtuTab && presetItems.length"
-              v-model="presetPick"
-              :items="presetMenuItems"
-              item-title="title"
-              item-value="value"
+              :model-value="presetPick"
+              :items="presetSelectItems"
               label="预设（这个地点可以存多条）"
               density="comfortable"
               :disabled="isBusy"
               class="mb-1"
+              @update:model-value="onPickPreset"
             />
             <div
               v-if="!isYtuTab && presetItems.length"
@@ -640,16 +640,15 @@
               （用户原话："必定能选非法路径" ⇒ 我们要做到"**一定能选到东西**"）。
               🔴 它只影响本机几何：提交报文一个字都不变（lineId 仍空串、paperId 仍 taskId、路径点列仍按现口径）。
             -->
-            <v-select
+            <GlassSelect
               v-if="routeIsFree"
-              v-model="freeRoutePick"
+              :model-value="freeRoutePick"
               :items="freeRouteOptions"
-              item-title="title"
-              item-value="value"
               label="本机路径（本任务不指定路线）"
               density="comfortable"
               :disabled="isBusy"
               class="mb-1"
+              @update:model-value="onPickFreeRoute"
             />
             <!-- ⚠️ 这里的说明只在"回退 / 上次那条已不可用"时出现（正常命中时上面那条警示里已经有"依据"那句了，别重复两遍） -->
             <div v-if="routeIsFree && freeRouteHasUsable && (freeRouteIsFallback || freeRouteChoice.preferredUnavailable)" class="mb-2">
@@ -749,15 +748,14 @@
               </div>
             </div>
 
-            <v-select
-              v-model="run.speed"
-              :items="speedItems"
-              item-title="label"
-              item-value="value"
+            <GlassSelect
+              :model-value="String(run.speed)"
+              :items="speedSelectItems"
               label="模拟倍速（演示用）"
               density="comfortable"
               :disabled="run.status === 'running'"
               class="mb-2"
+              @update:model-value="onPickSpeed"
             />
             <!--
               🆕 2026-09-29（GitHub issue #13，用户口径）：服务端未下发线路的任务（研究生院「研途健行」）
@@ -2670,6 +2668,45 @@ const speedItems = [
   { value: 60, label: '60×（约 21 秒）' },
   { value: 600, label: '600×（约 2 秒，看结果用）' },
 ]
+
+/**
+ * 玻璃下拉（`GlassSelect`）的三份接线（2026-12-10 用户口径：右栏这几个下拉都换成玻璃的）。
+ *
+ * 为什么需要映射：`toSelectItems` / `presetMenuItems` 里带"分组标题"项（没有 value、不可选），
+ * 而玻璃下拉只有 `{ title, value, disabled }` 三件套 ⇒ 给分组项一个占位 value + `disabled: true`，
+ * 让它以灰条出现在列表里（选不动），分组这层信息不至于消失。
+ */
+const toGlassItems = (items: ReadonlyArray<{ title?: unknown; value?: unknown; props?: unknown; type?: unknown }>) =>
+  items.map((it, i) => {
+    const p = it.props as { disabled?: boolean } | undefined
+    return {
+      title: String(it.title ?? ''),
+      value: typeof it.value === 'string' && it.value ? it.value : `__group_${i}`,
+      disabled: Boolean(p?.disabled) || it.type === 'subheader',
+    }
+  })
+
+const lineSelectItems = computed(() => toGlassItems(lineItems.value))
+const presetSelectItems = computed(() => toGlassItems(presetMenuItems.value))
+/** 模拟倍速的 `value` 是数字，玻璃下拉只收字符串 ⇒ 摊成 `String(n)`，选回来再 `Number()` */
+const speedSelectItems = computed(() => speedItems.map((s) => ({ title: s.label, value: String(s.value) })))
+
+/** 分组占位项不可选（防一手：组名万一被当作值传回来） */
+const isGroupValue = (v: string) => v.startsWith('__group_')
+
+const onPickLine = (next: string | null) => {
+  if (next && !isGroupValue(next)) run.value.lineId = next
+}
+const onPickPreset = (next: string | null) => {
+  if (next && !isGroupValue(next)) presetPick.value = next
+}
+const onPickFreeRoute = (next: string | null) => {
+  if (next) freeRoutePick.value = next
+}
+const onPickSpeed = (next: string | null) => {
+  const n = Number(next)
+  if (Number.isFinite(n) && n > 0) run.value.speed = n
+}
 // ---------- 🆕 2026-09-29（GitHub issue #13）：研途健行的"路径与配速设置" ----------
 /**
  * 本次判定的任务是不是**服务端未下发线路**的那种（研究生院「研途健行」）。
