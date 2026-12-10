@@ -15,15 +15,15 @@
         三者现在由同一份画像派生（原先 UA 透传浏览器、<code>phoneInfo</code> 写死 Windows PC 微信）。
       </div>
 
-      <!-- 玻璃档走上游 GlassSelect（列表整块玻璃、从按钮里拉伸出来）；浅色/深色档仍是原来的 v-select
+      <!-- 2026-12-10（用户口径）：拆成两个下拉 —— 先选「系统」，再选「机型」。
+           原来一个下拉把两者拼成 "Android · Xiaomi 14（Android 14）"，最长一条要 24.7rem，
+           上游那个玻璃字段（默认 16rem）装不下就折行（见 `ERROR.md` E133）。
+           玻璃档走上游 GlassSelect（列表整块玻璃、从按钮里拉伸出来）；浅色/深色档仍是 v-select
            （两档的切换在组件内，见 `components/GlassSelect.vue`）。 -->
-      <GlassSelect
-        :model-value="activeId"
-        :items="selectItems"
-        label="上报成哪台设备"
-        class="mb-3"
-        @update:model-value="onPick"
-      />
+      <div class="d-flex flex-wrap ga-3 mb-3">
+        <GlassSelect :model-value="active.platform" :items="platformItems" label="系统" @update:model-value="onPickPlatform" />
+        <GlassSelect :model-value="activeId" :items="modelItems" label="机型" @update:model-value="onPickModel" />
+      </div>
 
       <v-table density="compact" class="text-caption mb-3">
         <tbody>
@@ -79,26 +79,60 @@
  * 全部来自 `src/mp/deviceProfile.ts` 的**唯一画像表**（本组件不拼任何字符串，
  * 展示的就是实际发出去的值 —— 避免"界面写 A、实发 B"）。
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   phoneInfoBeginOf,
   phoneInfoMornSignOf,
   phoneInfoScoreOf,
+  type DevicePlatform,
 } from '~/utils/mp/deviceProfile'
 import { useDeviceProfile } from '~/composables/useDeviceProfile'
 
-const { activeId, active, setActive, selectItems } = useDeviceProfile()
+const { activeId, active, setActive, profiles } = useDeviceProfile()
 
-/** 平台中文名（chip 用） */
-const platformLabel = computed(() =>
-  active.value.platform === 'android' ? 'Android' : active.value.platform === 'ios' ? 'iOS' : 'Windows PC',
+/** 平台展示名：两个下拉的「系统」档与右上角 chip 共用这一处，别在两处各写一份 */
+const PLATFORM_LABELS: Record<DevicePlatform, string> = { android: 'Android', ios: 'iOS', windows: 'Windows PC' }
+
+/** 「系统」下拉：三个固定项（取值就是画像表里的 `platform`，顺序 android → ios → windows） */
+const platformItems = computed(() =>
+  (Object.keys(PLATFORM_LABELS) as DevicePlatform[]).map((p) => ({ title: PLATFORM_LABELS[p], value: p as string })),
 )
+
+/** 「机型」下拉：只列当前系统名下的画像（上面一换系统，这一组立刻跟着换） */
+const modelItems = computed(() =>
+  profiles.filter((p) => p.platform === active.value.platform).map((p) => ({ title: p.label, value: p.id })),
+)
+
+/** 右上角 chip：当前系统名（与「系统」下拉同一份字，不另拼一份） */
+const platformLabel = computed(() => PLATFORM_LABELS[active.value.platform])
 
 const phoneInfoBegin = computed(() => phoneInfoBeginOf(active.value))
 const phoneInfoScore = computed(() => phoneInfoScoreOf(active.value))
 const phoneInfoMornSign = computed(() => phoneInfoMornSignOf(active.value))
 
-const onPick = (id: unknown) => {
-  if (typeof id === 'string' && id) setActive(id)
+/**
+ * 每个系统「上一台选中的机型」（只在本页内存里）—— 用 watch 盯着**当前画像**记，而不是只在
+ * 用户手动改机型时记：不这样的话，进页面时已经选好的那台（上一轮存在本机的）不会被记住，
+ * Android → iOS → Android 会静默跳回该平台第一台，把用户原来的选择弄丢
+ * （2026-12-10 实测：回来变成了 Xiaomi 14，而原来是 OPPO Reno12）。
+ */
+const lastModelOfPlatform = ref<Record<string, string>>({})
+watch(active, (profile) => (lastModelOfPlatform.value[profile.platform] = profile.id), { immediate: true })
+
+/** 选系统：切到该平台**上次用过**的那台机型；没有（本次启动以来没见过）就取该平台第一台 */
+const onPickPlatform = (next: unknown) => {
+  if (typeof next !== 'string') return
+  const platform = next as DevicePlatform
+  if (platform === active.value.platform) return
+  const remembered = lastModelOfPlatform.value[platform]
+  const pick =
+    profiles.find((p) => p.id === remembered && p.platform === platform) ?? profiles.find((p) => p.platform === platform)
+  if (pick) setActive(pick.id)
+}
+
+/** 选机型：落盘（`setActive` 同时更新契约层状态与 `localStorage`）；记忆由上面那个 watch 负责 */
+const onPickModel = (next: unknown) => {
+  if (typeof next !== 'string' || !next) return
+  setActive(next)
 }
 </script>

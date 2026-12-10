@@ -46,3 +46,25 @@ html.glass {
 .dark {
   --glass-nav-active: #4caf50;
 }
+
+/*
+ * 玻璃下拉字段的宽度。规则给**宿主 span**（`components/GlassSelect.vue` 的 `.glass-select-host`），
+ * 内层再吃到 100% —— 不能只给内层：宿主在 Vuetify 的 `d-flex` 行里是个 shrink-to-fit 的 flex 项，
+ * 内层写 `min(21rem, 100%)` 时那个 100% 会解析成"内容宽"，字段就跟着选中的字长短跳（实测 109px / 259px）。
+ *
+ * 为什么不是 Tailwind 的 `w-*`：① 岛文件不在 `tailwind.config.cjs` 的 `content` 扫描范围里，
+ *   新写的宽度类**不会被生成**（见 `ERROR.md` E133）；② 这个宽度是量出来的，理由得跟着它：
+ *   卡片上「系统 / 机型」两个字段里最长的一条是「HUAWEI Mate 60 Pro（Android 12）」，15px/500 量出 259px，
+ *   加上触发器内边距与箭头（60px）⇒ 需 319px ⇒ 取 21rem（336px）留一点余量。
+ *   （拆分前是一个把两者拼起来的下拉，最长要 24.7rem；拆开就是为了让字段回到紧凑尺寸。）
+ * 为什么不是 `w-full`（本文件早先那版）：这套玻璃的脖颈/阴影余量是**固定像素**（画布比内容宽 56px），
+ *   撑到卡片宽（1136px）后余量按比例归零 —— 脖颈看不见、阴影摊成一道黑边（E133 现场）。
+ */
+.glass-select-host {
+  width: min(21rem, 100%);
+}
+
+.glass-select-field {
+  width: 100%;
+}
+
