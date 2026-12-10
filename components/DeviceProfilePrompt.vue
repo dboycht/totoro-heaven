@@ -14,14 +14,59 @@
  * ⚠️ 延迟与冲突：版本更新弹窗也是挂载即弹（全局）。这里等到**没有其它遮罩**时再开，
  *    最多等 8 秒，避免两层弹窗叠在一起。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useDeviceProfile } from '~/composables/useDeviceProfile'
+import type { DevicePlatform } from '~/utils/mp/deviceProfile'
 
-const { activeId, active, setActive, hasChosen, selectItems } = useDeviceProfile()
+const { activeId, active, profiles, setActive, hasChosen } = useDeviceProfile()
 
 const open = ref(false)
-const pick = ref(activeId.value)
 const note = ref('')
+
+/** 平台展示名（与工作台「设备画像」卡同一份口径） */
+const PLATFORM_LABELS: Record<DevicePlatform, string> = { android: 'Android', ios: 'iOS', windows: 'Windows PC' }
+
+/** 「系统」下拉：三个固定项 */
+const platformItems = computed(() =>
+  (Object.keys(PLATFORM_LABELS) as DevicePlatform[]).map((p) => ({ title: PLATFORM_LABELS[p], value: p as string })),
+)
+
+/**
+ * 2026-12-10（用户口径）：与工作台那张卡一样**拆成「系统 + 机型」两个字段**。
+ * 差别在时序：这里是"选好再确认"，所以两个字段先存在本地（`pick*`），点「就用这台」才写盘。
+ */
+const pickPlatform = ref<DevicePlatform>(active.value.platform)
+const pickModel = ref(activeId.value)
+
+/** 本次弹窗里每个系统各自选过的那台（在弹窗里切来切去不丢） */
+const staged = ref<Record<string, string>>({ [active.value.platform]: activeId.value })
+
+/** 「机型」下拉：只列 `pickPlatform` 名下的画像 */
+const modelItems = computed(() =>
+  profiles.filter((p) => p.platform === pickPlatform.value).map((p) => ({ title: p.label, value: p.id })),
+)
+
+/** 下方那句说明跟着**当前挑中的那台**走（不是已经写盘的那台），否则一边挑一边看的是旧说明 */
+const stagedProfile = computed(() => profiles.find((p) => p.id === pickModel.value) ?? active.value)
+
+const onPickPlatform = (next: unknown) => {
+  if (typeof next !== 'string') return
+  const platform = next as DevicePlatform
+  if (platform === pickPlatform.value) return
+  pickPlatform.value = platform
+  const chosen =
+    profiles.find((p) => p.id === staged.value[platform] && p.platform === platform) ?? profiles.find((p) => p.platform === platform)
+  if (chosen) {
+    pickModel.value = chosen.id
+    staged.value[platform] = chosen.id
+  }
+}
+
+const onPickModel = (next: unknown) => {
+  if (typeof next !== 'string' || !next) return
+  pickModel.value = next
+  staged.value[pickPlatform.value] = next
+}
 
 /** 等到没有别的对话框遮罩（版本更新弹窗可能刚弹出来）再开；最多等 8 秒 */
 const waitForNoOverlay = (tries = 0) => {
@@ -34,7 +79,7 @@ const waitForNoOverlay = (tries = 0) => {
 }
 
 const confirm = () => {
-  setActive(pick.value)
+  setActive(pickModel.value)
   open.value = false
 }
 
@@ -61,18 +106,25 @@ onMounted(() => {
           上游会从三处看"这是一台什么手机"：<b>User-Agent</b>、报文体 <code>phoneInfo</code>、报文体 <code>version</code>。
           选一台之后这三处就固定下来；不选也能用，但会一直用默认的 Android 小米 14。
         </p>
-        <v-select
-          v-model="pick"
-          :items="selectItems"
-          item-title="title"
-          item-value="value"
-          :menu-props="{ maxHeight: 420 }"
-          label="上报成哪台设备"
-          density="comfortable"
-          class="mb-2"
-        />
+        <!-- 与工作台那张卡同一形态：先选「系统」，再选「机型」（玻璃档走上游 GlassSelect，浅色/深色档走 v-select） -->
+        <div class="d-flex flex-wrap ga-3 mb-2">
+          <GlassSelect
+            :model-value="pickPlatform"
+            :items="platformItems"
+            label="系统"
+            density="comfortable"
+            @update:model-value="onPickPlatform"
+          />
+          <GlassSelect
+            :model-value="pickModel"
+            :items="modelItems"
+            label="机型"
+            density="comfortable"
+            @update:model-value="onPickModel"
+          />
+        </div>
         <v-alert type="info" variant="tonal" density="compact" class="mb-2">
-          {{ active.note }}
+          {{ stagedProfile.note }}
         </v-alert>
         <v-alert type="warning" variant="tonal" density="compact">
           <div class="font-weight-bold mb-1">选完请保持稳定</div>

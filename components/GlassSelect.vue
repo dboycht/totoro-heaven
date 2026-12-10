@@ -20,7 +20,7 @@
     :placeholder="placeholder"
     :menu-props="{ maxHeight: 420 }"
     :disabled="disabled"
-    density="compact"
+    :density="density"
     hide-details
     @update:model-value="emit('update:modelValue', $event as string | null)"
   />
@@ -46,8 +46,10 @@ const props = withDefaults(
     items: GlassSelectItem[]
     placeholder?: string
     disabled?: boolean
+    /** 非玻璃档（Vuetify `v-select`）的密度；玻璃档恒为上游的 48px 行高，不受它影响 */
+    density?: 'compact' | 'comfortable'
   }>(),
-  { modelValue: null, placeholder: undefined, disabled: false },
+  { modelValue: null, placeholder: undefined, disabled: false, density: 'compact' },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string | null] }>()
 
