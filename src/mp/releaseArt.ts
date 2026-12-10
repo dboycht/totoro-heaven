@@ -73,6 +73,26 @@ export const VERSION_ADVICE = {
 /** 版本列表（最新在前） */
 export const VERSION_ENTRIES: VersionEntry[] = [
   {
+    version: '1.4.4',
+    /**
+     * ⚠️ 开发轮占位条目（2026-12-10 1.4.3 发布后按 HANDOVER §6 第 9 步生成）。
+     * 组包前必须正式化：`node pack/sea/check-release-art.mjs` 会点名这里的占位措辞并拒绝组包（预期为红，正式化即转绿）。
+     * ⚠️ 不能标 `planned`（E87 守卫）：当前运行版本的条目标了 planned ⇒ 版本页会静默回退显示旧版本卡片。
+     */
+    date: '2026-12-10',
+    channel: 'stable',
+    title: '下一轮内容待定（下列为候选清单，未完成前不对外）',
+    highlights: [
+      '真实提交那一下换成滑条确认（GlassSlideToConfirm）—— 现在是按钮 + 从按钮扩散的过场。',
+      '「早操签到」里落点比例那根滑杆、以及另两处页面上的滑杆换成玻璃滑杆。',
+      '配速滑杆的无障碍读数目前是裸秒数（可见读数正常），计划透传成与界面一致的配速文本。',
+      'Windows 启动器补 TOTORO_NO_BROWSER（mac 版已有）—— 那边才能做"连开 N 次"的稳定性测试。',
+      '玻璃下拉的「签到落点 / 线路」等剩余位置逐步替换，并继续收玻璃控件的长文案与窄屏表现。',
+    ],
+    releaseHighlights: ['例行更新：优化了运行体验与稳定性。', '修复了若干已知问题。'],
+    note: '开发中版本（1.4.4）；定版与发布由用户决定。',
+  },
+  {
     version: '1.4.3',
     /**
      * ⚠️ 日期口径（规则 12）：预发布条目，日期取组包当天；转正时按 Release `published_at` 复算。
