@@ -375,15 +375,11 @@
             <template v-else>
               <div class="d-flex align-center flex-wrap ga-3">
                 <span class="text-body-2">抖动度</span>
-                <v-slider
+                <GlassSlider
                   v-model="jitterModel"
                   :min="JITTER_SIGMA_MIN_M"
                   :max="JITTER_SIGMA_MAX_M"
                   :step="JITTER_SIGMA_STEP_M"
-                  density="compact"
-                  hide-details
-                  thumb-label
-                  class="jitter-slider"
                   :disabled="isBusy"
                 />
                 <v-chip size="small" variant="tonal" color="secondary">σ = {{ jitterModel.toFixed(1) }} m</v-chip>
@@ -451,16 +447,11 @@
 
             <div class="d-flex align-center flex-wrap ga-3 mb-1">
               <span class="text-body-2">曲线幅度</span>
-              <v-slider
+              <GlassSlider
                 v-model="paceCurveDepthModel"
                 :min="PACE_CURVE_DEPTH_MIN"
                 :max="PACE_CURVE_DEPTH_MAX"
                 :step="PACE_CURVE_DEPTH_STEP"
-                density="compact"
-                hide-details
-                thumb-label
-                class="jitter-slider"
-                style="min-width: 220px"
                 :disabled="isBusy || paceCurve === 'flat'"
               />
               <v-chip size="small" variant="tonal" color="secondary">±{{ Math.round(paceCurveDepthModel * 100) }}%</v-chip>
@@ -472,32 +463,22 @@
 
             <div class="d-flex align-center flex-wrap ga-3 mb-1">
               <span class="text-body-2">随机抖动</span>
-              <v-slider
+              <GlassSlider
                 v-model="speedJitterModel"
                 :min="SPEED_JITTER_MIN"
                 :max="SPEED_JITTER_MAX"
                 :step="SPEED_JITTER_STEP"
-                density="compact"
-                hide-details
-                thumb-label
-                class="jitter-slider"
-                style="min-width: 220px"
                 :disabled="isBusy"
               />
               <v-chip size="small" variant="tonal" color="secondary">σ = {{ Math.round(speedJitterModel * 100) }}%</v-chip>
             </div>
             <div class="d-flex align-center flex-wrap ga-3 mb-1">
               <span class="text-body-2">慢漂程度</span>
-              <v-slider
+              <GlassSlider
                 v-model="speedRhoModel"
                 :min="SPEED_RHO_MIN"
                 :max="SPEED_RHO_MAX"
                 :step="SPEED_RHO_STEP"
-                density="compact"
-                hide-details
-                thumb-label
-                class="jitter-slider"
-                style="min-width: 220px"
                 :disabled="isBusy || speedJitter === 0"
               />
               <v-chip size="small" variant="tonal" color="secondary">ρ = {{ speedRhoModel.toFixed(2) }}</v-chip>

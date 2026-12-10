@@ -143,3 +143,24 @@ html.glass {
   border-color: rgb(var(--v-theme-on-surface) / 0.45);
 }
 
+/*
+ * 玻璃滑杆（`components/GlassSlider.vue`）。
+ * 宿主在 `d-flex` 行里要撑掉剩余宽度：上游那层 Field 自带 `w-full max-w-md`（448px 上限），
+ * 所以这里只给"能伸缩"的底子，不要写死宽度。
+ */
+.glass-slider-host {
+  display: block;
+  flex: 1 1 220px;
+  /* 上游那层 Field 自带 `max-w-md`（448px）⇒ 宿主也收到同一档，否则轨道到 chip 之间会空出一截 */
+  max-width: 28rem;
+  min-width: 200px;
+}
+
+/*
+ * 上游 `RangeSlider` 没有 `disabled` 这口子（见 `components/glass-slider/island.tsx` 文件头）
+ * ⇒ 岛里用 `inert` 真正拦住指针 / 焦点 / 键盘，这里只负责"看着也不可用"。
+ * ⚠️ 不要只靠这条：压暗是结果，`inert` 才是那条闸。
+ */
+.glass-slider--off {
+  opacity: 0.4;
+}

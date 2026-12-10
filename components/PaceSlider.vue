@@ -45,19 +45,16 @@ const onSlide = (v: unknown) => emit('update:modelValue', clampPaceToBounds(v, {
   <div>
     <div class="d-flex align-center flex-wrap ga-3">
       <span class="text-body-2">配速</span>
-      <v-slider
+      <!-- 2026-12-10（用户口径）：滑杆换成玻璃的那一个（`GlassSlider`，台账 #6）。
+           `drag-end` 由它自己判"这次手势真的改过值"才发，误点一下不会落盘。 -->
+      <GlassSlider
         :model-value="shown"
         :min="min"
         :max="max"
         :step="PACE_SLIDER_STEP"
-        density="compact"
-        hide-details
-        thumb-label
-        class="jitter-slider"
-        style="min-width: 260px"
         :disabled="disabled"
         @update:model-value="onSlide"
-        @end="emit('drag-end')"
+        @drag-end="emit('drag-end')"
       />
       <v-chip size="small" variant="tonal" color="secondary">{{ formatPace(shown) }} /km</v-chip>
       <v-btn size="x-small" variant="text" prepend-icon="mdi-dice-multiple" :disabled="disabled" @click="emit('reroll')">
