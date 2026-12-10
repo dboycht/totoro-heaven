@@ -102,19 +102,3 @@ html.glass {
   box-shadow: none;
 }
 
-/*
- * 2026-12-10（用户口径）：点击时字段外面那圈灰框。
- *
- * 上游靠 Tailwind 的 `outline-none`（= `outline: 2px solid transparent`）把浏览器的默认焦点环压掉，
- * 但**个别浏览器**在点击按钮 / 打开 popover 时会画自己的默认焦点环 —— 在纯白卡面上就读成一圈灰框
- * （用户原话："还有框啊，就是在点击的时候才有，正常情况下是没有的"）。
- * 这里按上游的**本意**兜一道底：只把轮廓按住不画，不动颜色、不动布局。
- * ⚠️ 只关 `outline`：上游给键盘焦点准备的 `focus-visible:ring-2`（那是 box-shadow，蓝色）**不受影响**，
- * 键盘 Tab 到控件时该有的焦点提示还在。
- * 判据：`getComputedStyle(触发器).outlineStyle` 为 `none`；键盘 Tab 进来时 ring（蓝色）仍在。
- */
-[data-glass-host],
-[data-glass-popup] {
-  outline: none !important;
-}
-
