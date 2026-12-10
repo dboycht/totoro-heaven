@@ -6,6 +6,7 @@
  * 用法（token 由 pack/release/publish.ps1 从 Windows 凭据管理器读出并放进 GH_TOKEN）：
  *   node --use-system-ca pack/release/release.cjs
  *   node --use-system-ca pack/release/release.cjs --tag 1.1.1 --zip dist/totoro-heaven-1.1.1.zip --notes dist/release-notes-1.1.1.md
+ *   node --use-system-ca pack/release/release.cjs --tag 1.4.3 --draft-only   # 多端：建草稿 + 传本端附件，等另一端补齐再转正
  *
  * 默认值：tag = package.json 的 version；zip = dist/totoro-heaven-<tag>.zip；
  *         sevenZip = dist/totoro-heaven-<tag>.7z（**存在才上传**，自 1.1.10 起每个 Release 都发 zip + 7z）；
@@ -73,6 +74,13 @@ const SEVEN = path.resolve(ROOT, argOf('sevenZip', path.join('dist', `totoro-hea
  * 现在：默认取 `release-body-<tag>.md`，**文件不存在直接失败**（发布不该有"空正文"这种降级）。
  */
 const NOTES = path.resolve(ROOT, argOf('notes', path.join('dist', `release-body-${TAG}.md`)))
+/**
+ * 🆕 2026-12-10：`--draft-only` —— **建草稿 + 传附件，但不转正**。
+ * 多端分工（`rules/07` §5 / 本项目 `DEVELOPMENT.md` §8.4）要求：一端负责建草稿并传自己平台的附件，
+ * 另一端补自己的附件与正文，**四件齐了由最后完成的一端 `draft=false` 转正**。
+ * 原先本脚本末尾无条件 `publishRelease()` ⇒ 先传的那一端会提前公开（1.3.10 就是这么早公开的）。
+ */
+const DRAFT_ONLY = argv.includes('--draft-only')
 const TOKEN = process.env.GH_TOKEN || ''
 
 if (!TOKEN) {
@@ -366,6 +374,24 @@ async function uploadAssets(releaseId) {
 async function main() {
   const release = await ensureRelease()
   const assets = await uploadAssets(release.id)
+
+  if (DRAFT_ONLY) {
+    const cur = await api('GET', apiHost, `/repos/${REPO}/releases/${release.id}`)
+    const now = cur.json || release
+    console.log('\n=== 草稿已就绪（--draft-only：不转正）===')
+    console.log(`tag        : ${now.tag_name}`)
+    console.log(`name       : ${now.name}`)
+    console.log(`release id : ${now.id}`)
+    console.log(`draft      : ${now.draft}（应为 true）`)
+    for (const asset of assets) {
+      console.log(`asset      : ${asset.name} (${asset.size} bytes)`)
+      if (asset.digest) console.log(`  digest   : ${asset.digest}`)
+    }
+    console.log(`页面       : ${now.html_url}（草稿，仅协作者可见）`)
+    console.log('下一步     : 另一端补附件与正文 → 四件齐后 PATCH draft:false 转正')
+    return
+  }
+
   // 附件齐了才公开（2026-09-20 审计修复：避免"已公开但缺附件"的半成品）
   const published = await publishRelease(release.id)
 
