@@ -1,16 +1,58 @@
 /**
- * GlassSelect（Stretch · 拉伸）—— **空壳，未移植**。
+ * 玻璃下拉的 React 侧（2026-12-10 按 `code/web/liquid-glass-demo/SKILL.md` 移植 #8）。
  *
- * 上游：`glass/liquid-glass/glass-select.tsx`
- * 主控件：`GlassSelect`
- * 文档：https://liquidglass.onemorethink.dev/docs/select
- * 替什么：线路 / 设备画像下拉（原 v-select）
- * 状态：空壳。移植时照 `components/glass-button/island.tsx` 的接法 ——
- *   挂岛（`mountGlass`）→ 重画（`paint*`）→ 卸载（`unmountGlass`），再配一个 `components/Glass<名>.vue` 给 Vue 侧用。
+ * 上游：`glass/liquid-glass/glass-select.tsx` —— ⚠️ 它**不在** index 的导出里，必须按路径取。
+ * 岛只做两件事：把 props 递上去、把选中交回 Vue；外观（拉伸出浮层那一下）与键盘 / 焦点 / ARIA 全由上游决定
+ * （行为归 @ui-sdk/react 的 Select，材质归引擎）。
  *
- * 移植前先过这三条（`code/web/liquid-glass-demo/SKILL.md` §1 / §3 / §10）：
- *   ① 上游文件**一个字不改**，定制只走 props / `className` / `--glass-tint`；
- *   ② 清透玻璃要有东西可弯：压在纯色面板上就用 `material="tinted"` + `bg-*`，否则读起来是一粒灰药丸；
- *   ③ **不要自己包** fallback / `prefers-reduced-motion` / WebGL 判断 —— 组件已经兜底。
+ * 三条规矩（SKILL §1 / §3 / §10）：
+ *   · 上游文件一个字不改 —— 定制只走 props 与 `className`；
+ *   · 不包 WebGL / `prefers-reduced-motion` 兜底 —— 没有 WebGL2 时上游自己退回"磨砂素列表"；
+ *   · 宽度：上游字段默认 16rem（`w-64`，写在它自己那层 div 上）⇒ 表单里要撑满只能加 `className`
+ *     （SKILL 允许的尺寸口）。⚠️ `w-64` 与 `w-full` 同时在场时**由 CSS 里的先后决定**，不按 class 字符串顺序：
+ *     这里依赖 Tailwind 把 `.w-full` 排在 `.w-64` 之后（实测与判据见 `ERROR.md` E133）。
  */
-export {}
+import { createElement } from 'react'
+import type { Root } from 'react-dom/client'
+import { mountGlass } from '../../glass/mount'
+import { GlassSelect } from '../../glass/liquid-glass/glass-select'
+
+/** 与上游 `GlassSelectOption` 同形（只在 label 上收窄成 string：Vue 侧传过来的就是字符串） */
+export type GlassSelectIslandOption = { value: string; label: string; disabled?: boolean }
+
+export type GlassSelectIslandProps = {
+  /** 字段名（画出控件上方那行字，也是无障碍名） */
+  label: string
+  options: GlassSelectIslandOption[]
+  /** 受控值；`null` = 未选 */
+  value?: string | null
+  /** 未选时按钮上的字 */
+  placeholder?: string
+  disabled?: boolean
+  /** 选中回调（上游把 `undefined` 归一成 `null` 后交出来） */
+  onValueChange?: (value: string | null) => void
+}
+
+export function GlassSelectIsland({ label, options, value, placeholder, disabled, onValueChange }: GlassSelectIslandProps) {
+  return (
+    <GlassSelect
+      label={label}
+      options={options}
+      value={value}
+      placeholder={placeholder}
+      disabled={disabled}
+      onValueChange={onValueChange}
+      className="w-full"
+    />
+  )
+}
+
+/** 挂岛：同一容器只 `createRoot` 一次（见 `glass/mount.tsx` 判据①） */
+export function mountSelect(container: HTMLElement, props: GlassSelectIslandProps): Root {
+  return mountGlass(container, createElement(GlassSelectIsland, props))
+}
+
+/** 重画（选中值 / 选项 / 禁用态变化时用；不重建 root） */
+export function paintSelect(root: Root, props: GlassSelectIslandProps): void {
+  root.render(createElement(GlassSelectIsland, props))
+}

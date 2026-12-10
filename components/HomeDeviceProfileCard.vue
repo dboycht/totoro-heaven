@@ -15,15 +15,12 @@
         三者现在由同一份画像派生（原先 UA 透传浏览器、<code>phoneInfo</code> 写死 Windows PC 微信）。
       </div>
 
-      <v-select
+      <!-- 玻璃档走上游 GlassSelect（列表整块玻璃、从按钮里拉伸出来）；浅色/深色档仍是原来的 v-select
+           （两档的切换在组件内，见 `components/GlassSelect.vue`）。 -->
+      <GlassSelect
         :model-value="activeId"
         :items="selectItems"
-        item-title="title"
-        item-value="value"
-        :menu-props="{ maxHeight: 420 }"
         label="上报成哪台设备"
-        density="compact"
-        hide-details
         class="mb-3"
         @update:model-value="onPick"
       />
