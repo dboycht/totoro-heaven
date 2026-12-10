@@ -68,3 +68,22 @@ html.glass {
   width: 100%;
 }
 
+/*
+ * ⚠️ 2026-12-10：玻璃弹层那圈"黑框"的真因 —— **本项目关掉了 Tailwind preflight**。
+ *
+ * 上游 `glass-popup.tsx` 只把弹层背景设成 `transparent`，没管边框；它依赖 preflight 里的
+ * `*, ::before, ::after { border-width: 0; border-style: solid }` 把边框宽度归零。
+ * 而本项目为避免动到 Vuetify 把 preflight 关了（见 `tailwind.config.cjs` 的 `corePlugins`）⇒ 那条重置不存在。
+ * 弹层是 `[popover]` 元素，HTML 规范的 UA 样式给它的正是 `border: solid` ⇒ 落地成
+ * **`3px solid currentColor`（深色）**，也就是用户两次追问的那圈黑框（上游站点有 preflight，所以看不到）。
+ * 平时它被引擎画在弹层上的玻璃盖住大半，只剩一道被磨砂压暗的边；一旦那层玻璃没画到（WebGL 不可用 / 上下文丢失 /
+ * 首帧之前），它就整圈露出来 —— 判据：`getComputedStyle(弹层).borderTopWidth` 必须是 `0px`。
+ *
+ * 只补回这一条、且只作用于玻璃库的弹层：不引入 preflight 的其它重置（那才会动 Vuetify），
+ * 也不碰 `[data-glass-host]`（触发器自己用 `border border-black/10` 声明了 1px，归零会把它一起抹掉）。
+ */
+[data-glass-popup] {
+  border-width: 0;
+  border-style: solid;
+}
+
