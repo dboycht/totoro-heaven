@@ -418,20 +418,21 @@
             </v-btn>
           </v-card-title>
           <v-card-text>
-            <v-select
-              v-model="paceCurveModel"
+            <!--
+              2026-12-10（用户口径）：形状选择改用玻璃下拉（`GlassSelect`，台账 #8）。
+              ⚠️ 上游这个控件没有 `append-item` 插槽 ⇒ 原来塞在列表底部的那句说明，改到控件下方常显
+              （反而更好：不用展开就能读到当前形状的含义）。
+            -->
+            <GlassSelect
+              :model-value="paceCurveModel"
               :items="paceCurveItems"
-              item-title="title"
-              item-value="value"
               label="全程形状"
               density="comfortable"
               :disabled="isBusy"
               class="mb-1"
-            >
-              <template #append-item>
-                <div class="text-caption text-medium-emphasis px-4 pb-2">{{ paceCurveNote }}</div>
-              </template>
-            </v-select>
+              @update:model-value="onPickPaceCurve"
+            />
+            <div v-if="paceCurveNote" class="text-caption text-medium-emphasis mb-1">{{ paceCurveNote }}</div>
             <div class="text-caption text-medium-emphasis mb-3">
               匀速 / 慢启动 / 休闲典型（慢启动 + 末段微降）/ 负分割（后程快）/ 正分割（后程掉速）/ 中段加速，
               全是平滑过渡（不在某一点突然切换）。曲线<b>归一化到均值为 1</b>，只改中途快慢，不改总时长与平均配速。
@@ -2581,6 +2582,11 @@ const jitterModel = computed({
 // 🆕 2026-11-30（用户口径「配速曲线 + 两个滑杆」）：四个控件都走 composable 的 setter（唯一归一化出口）
 const paceCurveItems = PACE_CURVES.map((c) => ({ title: c.label, value: c.id }))
 const paceCurveNote = computed(() => PACE_CURVES.find((c) => c.id === paceCurve.value)?.note ?? '')
+/** 玻璃下拉交回 `string | null`（清空 = null，不写回） */
+const onPickPaceCurve = (next: string | null) => {
+  if (next) setPaceCurve(next)
+}
+
 const paceCurveModel = computed({
   get: () => paceCurve.value,
   set: (v: string) => {
