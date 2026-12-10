@@ -285,11 +285,16 @@ html.glass .glass-switch-host {
 html.glass .glass-card-panel.is-on {
   display: block;
   position: relative;
-  /* ⚠️ 必须把高度链传下去：外壳 → 内容层 → 卡里的 `v-card height="100%"`。
-     少了它，两栏里的卡就按内容高度算 ⇒ 并排的两块不齐、下面留空（2026-12-09 用户实测）。 */
-  height: 100%;
   border-radius: 22px;
   isolation: isolate;
+}
+
+/* ⚠️ 高度链只在「要并排对齐」时传下去：外壳 → 内容层 → 卡里的 `v-card height="100%"`。
+   少了它，两栏里的卡按内容高度算 ⇒ 并排的两块不齐、下面留空（2026-12-09 用户实测）。
+   ⛔ 不要把 height:100% 无条件写在 `.is-on` 上：`v-col` 会被 flex 拉到整行高，
+   **堆叠**的多张面板就会各自变成整行那么高（2026-12-10 跑步页实测：四张各 1409px，内容只有 75–663px）。 */
+html.glass .glass-card-panel.is-on.is-fill {
+  height: 100%;
 }
 
 html.glass .glass-card-panel.is-on > .glass-card-panel__glass {
@@ -304,7 +309,10 @@ html.glass .glass-card-panel.is-on > .glass-card-panel__content {
   display: block;
   position: relative;
   z-index: 1;
-  /* 与外壳同一口径：把高度链继续传给它里面的 `v-card height="100%"` */
+}
+
+/* 与外壳同一口径：只有 is-fill 才把高度链继续传给它里面的 `v-card height="100%"` */
+html.glass .glass-card-panel.is-on.is-fill > .glass-card-panel__content {
   height: 100%;
 }
 

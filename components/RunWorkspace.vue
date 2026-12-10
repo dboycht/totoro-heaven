@@ -202,6 +202,7 @@
       <span v-if="cameraFlagError" class="text-caption text-warning">{{ cameraFlagError }}</span>
     </div>
 
+    <GlassCardPanel>
     <v-card class="mb-4" variant="tonal">
       <v-card-text class="d-flex align-center flex-wrap ga-3 py-2">
         <v-chip :color="realReady ? 'success' : demoMode ? 'accent' : 'warning'" size="small" variant="tonal">
@@ -222,6 +223,7 @@
         </span>
       </v-card-text>
     </v-card>
+    </GlassCardPanel>
 
     <!--
       ═══════════════════════════════════════════════════════════════════════════
@@ -236,6 +238,7 @@
     -->
     <v-row>
       <v-col cols="12" md="8">
+        <GlassCardPanel :fill="false">
         <RunMetricsCard
           :active-task="activeTask"
           :run="run"
@@ -245,6 +248,7 @@
           :fit-class="fitClass"
           :progress="progress"
         />
+        </GlassCardPanel>
 
         <!--
           ② 跑圈设置（每轮换圈）：二态开关决定是否开启。
@@ -253,6 +257,7 @@
           ⚠️ 开关状态就是 `lanePlan !== null`（没有新造一份状态，避免两处口径分叉）。
           ⚠️ 只有"内外双圈"的预设才有这一块；真实路径 / 折线路径没有"道"，显示"不适用"。
         -->
+        <GlassCardPanel :fill="false">
         <v-card v-if="lanePlanSupports" class="mt-3">
           <v-card-title class="text-subtitle-1 d-flex flex-wrap align-center ga-2">
             <v-icon color="primary">mdi-layers-triple-outline</v-icon>
@@ -348,11 +353,13 @@
             </template>
           </v-card-text>
         </v-card>
+        </GlassCardPanel>
 
         <!--
           ③ 跑步 GPS 抖动：与换圈互相独立（无论开不开换圈都要用到），所以单独成块。
           🆕 2026-11-04：真实路径不重新生成轨迹 ⇒ 抖动度对它不适用（如实说明，不显示滑杆）。
         -->
+        <GlassCardPanel :fill="false">
         <v-card class="mt-3">
           <v-card-title class="text-subtitle-1 d-flex align-center ga-2">
             <v-icon color="secondary">mdi-signal-variant</v-icon>
@@ -387,11 +394,13 @@
             </template>
           </v-card-text>
         </v-card>
+        </GlassCardPanel>
 
         <!--
           🆕 2026-11-30（用户口径「配速曲线」）：全程速度轮廓（低频）与随机抖动（高频）。
           两者都只改「点怎么分布」：总里程、平均配速、时长、拟合度一个字都不变。
         -->
+        <GlassCardPanel :fill="false">
         <v-card class="mt-3">
           <v-card-title class="text-subtitle-1 d-flex align-center ga-2">
             <v-icon color="secondary">mdi-chart-timeline-variant</v-icon>
@@ -508,6 +517,7 @@
             </v-alert>
           </v-card-text>
         </v-card>
+        </GlassCardPanel>
 
         <!--
           🆕 2026-11-20（用户口径：页面上别堆注解，用户是用控件的）：
@@ -534,6 +544,7 @@
       </v-col>
 
       <v-col cols="12" md="4">
+        <GlassCardPanel>
         <v-card height="100%">
           <v-card-title class="text-subtitle-1">开跑设置</v-card-title>
           <v-card-text>
@@ -1079,6 +1090,7 @@
       </v-alert>
           </v-card-text>
         </v-card>
+        </GlassCardPanel>
       </v-col>
     </v-row>
 
@@ -1109,6 +1121,7 @@
          🧱 第三块：提交判定区域 —— 结算（本地预判）／自检表／本地拟合度闸／真实提交／报文预览
          ═══════════════════════════════════════════════════════════════════════ -->
 
+    <GlassCardPanel>
     <RunSelfCheckCard :run="run">
       <!-- ⚠️ 本段是<b>插槽内容</b>：它必须与自检表处在<b>同一张卡</b>里 ——
            拆分前「结算表 + 真实提交」就是一张卡、一个 v-card-text；
@@ -1369,6 +1382,7 @@
 
       <RunPayloadPreview :run="run" />
     </RunSelfCheckCard>
+    </GlassCardPanel>
 
     <!--
       🆕 2026-09-22（用户批准）：里程没跑够时的二次确认（不硬拦）。

@@ -8,7 +8,7 @@
     ⚠️ 面板在外层、里面的控件是 canvas：引擎给面板拍"背后 DOM"时读不到那些 canvas。
        上游没有这种嵌套样例，所以我们先在沙箱页实测（`pages/glass-sandbox.vue`）再铺。
   -->
-  <div ref="shell" class="glass-card-panel" :class="{ 'is-on': islandOn }">
+  <div ref="shell" class="glass-card-panel" :class="{ 'is-on': islandOn, 'is-fill': fill }">
     <div v-if="islandOn" ref="host" class="glass-card-panel__glass" aria-hidden="true" />
     <div class="glass-card-panel__content"><slot /></div>
   </div>
@@ -21,8 +21,14 @@ import { unmountGlass } from '~/glass/mount'
 import { mountCard, paintCard } from '~/components/glass-card-panel/island'
 import '~/assets/css/glass.css'
 
-/** `tint` 透给上游（清透玻璃的着色覆盖比例）；`live` 留给"背后有东西在动"的面板 */
-const props = withDefaults(defineProps<{ tint?: number; live?: boolean }>(), { live: false })
+/**
+ * `tint` 透给上游（清透玻璃的着色覆盖比例）；`live` 留给"背后有东西在动"的面板。
+ *
+ * `fill`（默认 true）= 面板撑满父容器高度，用来让**并排的两栏对齐**（/app 那两张就是这个用法）。
+ * ⚠️ 但**堆叠**的多张面板不能开它：`v-col` 会被 flex 拉到行高，面板再 `height:100%` 就各自变成整行那么高
+ * （2026-12-10 实测：跑步页左栏四张面板各 1409px，内容只有 75–663px）。堆叠的地方传 `:fill="false"`。
+ */
+const props = withDefaults(defineProps<{ tint?: number; live?: boolean; fill?: boolean }>(), { live: false, fill: true })
 
 const { mode, resolvedTheme } = useAppTheme()
 const islandOn = computed(() => isGlassMode(mode.value))
