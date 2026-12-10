@@ -16,7 +16,13 @@
         @update:model-value="emit('update:manualToken', $event)"
       />
 
-      <div class="d-flex align-center flex-wrap ga-2 mb-3">
+      <!--
+        2026-12-10（用户口径）：按钮按语义分成两行，不再靠 flex-wrap 自己挤。
+        原因：「一键获取 token」按下后标签变「获取中…」、按钮随之变窄；靠 wrap 的排法会在那一刻把第二行的
+        按钮吸上来（实测：窗口宽一点时 381+8+220 就塞得进 540 的第一行），界面会跳。
+        现在第一行只放"做真事"的两个动作、第二行放"备选与清理"，与按钮宽窄无关。
+      -->
+      <div class="d-flex align-center flex-wrap ga-2 mb-2">
         <GlassButton
           label="读取真实账号与任务"
           icon="load-real"
@@ -42,8 +48,10 @@
           sweep
           :action="tokenScanRun"
         />
-        <GlassButton label="载入演示数据（试界面）" icon="demo" surface @click="emit('enable-demo')" />
         <GlassButton v-if="isLoggedIn" label="清除会话" icon="logout" surface @click="emit('logout')" />
+      </div>
+      <div class="d-flex align-center flex-wrap ga-2 mb-3">
+        <GlassButton label="载入演示数据（试界面）" icon="demo" surface @click="emit('enable-demo')" />
         <GlassButton label="清空本机数据" icon="clear-all" tone="warning" surface @click="emit('clear-all')" />
       </div>
       <v-alert v-if="isMac" type="info" variant="tonal" density="compact" class="mt-2">
