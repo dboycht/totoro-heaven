@@ -1161,15 +1161,16 @@
           variant="flat"
           prepend-icon="mdi-cloud-upload-outline"
           :disabled="
-            (!realReady && !relaxGateForCapture) ||
-            run.status !== 'finished' ||
-            submitInFlight ||
-            alreadySubmitted ||
-            staleSettlement ||
-            freeRunBlocked ||
-            dailyQuotaBlocked ||
-            localFitBlocked ||
-            !gateStatus.allow
+            !demoSubmitDemo &&
+            ((!realReady && !relaxGateForCapture) ||
+              run.status !== 'finished' ||
+              submitInFlight ||
+              alreadySubmitted ||
+              staleSettlement ||
+              freeRunBlocked ||
+              dailyQuotaBlocked ||
+              localFitBlocked ||
+              !gateStatus.allow)
           "
           @click="openRealSubmit"
         >
@@ -1178,6 +1179,18 @@
         <v-chip v-if="phase !== 'idle'" size="small" variant="tonal" :color="phaseColor">{{ phaseMessage }}</v-chip>
         <!-- 按钮为什么是灰的：这里只说"看下面哪一块"，具体原因由下面三块各自讲清（不再挤在这一行） -->
         <span v-if="submitBlockedNote" class="text-caption text-medium-emphasis">{{ submitBlockedNote }}</span>
+      </div>
+
+      <!--
+        2026-12-10（用户要求）：演示态下真实提交永远是灰的，那道过场动画就看不到 ⇒ 给一个只演动画的开关。
+        打开后「真实提交」不再灰禁，但点「确认提交」只播过场、不发任何请求、不改任何状态。
+        只在演示态出现（有真实任务时不需要它，也不让它误导人）。
+      -->
+      <div v-if="demoMode" class="mt-1 mb-2">
+        <GlassSwitch
+          v-model="demoSubmitDemo"
+          label="测试开关（演示）：允许点「确认提交」，只演过场动画，不发任何请求"
+        />
       </div>
 
       <!-- ③ 次要动作：另起一行（与主按钮分开，避免"一排按钮不知道先点哪个"） -->
@@ -1487,7 +1500,7 @@
             prepend-icon="mdi-cloud-upload-outline"
             :disabled="submitInFlight"
             :loading="submitInFlight"
-            @click="doRealSubmit"
+            @click="onConfirmSubmit"
           >
             确认提交
           </v-btn>
@@ -1527,6 +1540,9 @@ import { freePathDrawLink } from '~/utils/mp/routeGroups'
 // 🆕 2026-09-23（pre3）：门禁放宽开关（**只影响"拦不拦"**；界面据此把"本该拦住的理由"如实列出来）
 import { RELAX_GATE_FOR_CAPTURE } from '~/utils/mp/schoolGate'
 import { useMpReal } from '~/composables/useMpReal'
+import { useTheme } from 'vuetify'
+import { sweepFrom, sweepPage } from '~/glass/liquid-glass/glass-sweep'
+import { sweepShades } from '~/utils/glass/sweepShades'
 import { logError, logInfo, logWarn } from '~/composables/useEventLog'
 // 🆕 2026-09-23（用户要求 2️⃣）：「点了真实提交但被本地判定拦下」要**显式上报**（诊断包里明写的事实）
 import { reportBlocked } from '~/composables/useDiagEventReporter'
@@ -2981,6 +2997,52 @@ onMounted(() => {
  * 达标（或任务没写 mileage）⇒ **不打扰**，直接进原有确认框。
  * ⚠️ 只是"多问一句"，**不硬拦**：是否有效由服务端决定，提交本身仍由门禁 + 服务端决定。
  */
+// ---------- 真实提交那一下的过场（2026-12-10 用户口径） ----------
+/**
+ * 「确认提交」点下去时播一次 sweep：中心 = 弹窗里那颗按钮，颜色 = 那颗按钮自己的红（`color="error"`），
+ * 时长用上游默认的一套（不传 `tune` —— 用户口径"正常的过场时长"）。
+ *
+ * 关键取舍：过场不等提交落定。真实提交要真实等几十分钟（`submitRealRun` 里那套），
+ * 要是拿提交当 `work`，那道波要几十分钟后才出现。所以 `work` 立刻落定 —— 波是"这一下点击"的反馈。
+ */
+const vtTheme = (() => {
+  try {
+    return useTheme()
+  } catch {
+    return null
+  }
+})()
+const submitSweepColors = computed(() => {
+  const c = vtTheme ? ((vtTheme.current.value.colors ?? {}) as Record<string, string>) : {}
+  return sweepShades(c.error || '#C62828')
+})
+
+/** 演示态"只演动画"的开关（有真实任务时不显示，也不该被用到） */
+const demoSubmitDemo = ref(false)
+
+/** 播一次过场；引擎/浏览器不支持时 `sweepPage` 自己返回 false（那就安静地不播，绝不阻断提交） */
+const playSubmitSweep = (from: ReturnType<typeof sweepFrom>) => {
+  sweepPage({ ...from, keep: undefined, under: null, colors: submitSweepColors.value, work: Promise.resolve(), change: () => {} })
+}
+
+/**
+ * 「确认提交」的唯一入口（替代原来的 `@click="doRealSubmit"`）。
+ * 顺序有讲究：先量按钮（弹窗一关那颗按钮就没了，`sweepFrom` 读不到 rect）→ 关弹窗 → 播过场 → 走原流程。
+ */
+const onConfirmSubmit = (event: MouseEvent) => {
+  const el = event.currentTarget as HTMLElement | null
+  const from = el ? sweepFrom(el, 'center') : null
+  confirmOpen.value = false
+  shortKmOpen.value = false
+  if (from) playSubmitSweep(from)
+  if (demoSubmitDemo.value) {
+    logInfo('submit', '演示：只演了「确认提交」那一下的过场（不发请求）')
+    showSnackbar('演示：只演了过场动画，没有发任何请求（真实提交只在有真实任务时可用）', 'info')
+    return
+  }
+  void doRealSubmit()
+}
+
 const openRealSubmit = () => {
   if (shortKm.value > 0) {
     logWarn('submit', '里程未达标：提交前二次确认', {

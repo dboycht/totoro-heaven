@@ -26,6 +26,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useTheme } from 'vuetify'
+import { sweepShades } from '~/utils/glass/sweepShades'
 import { isGlassMode, useAppTheme } from '~/composables/useAppTheme'
 import { unmountGlass } from '~/glass/mount'
 import { mountActionButton, paintActionButton, type GlassActionIcon } from '~/components/glass-action-button/island'
@@ -52,7 +53,7 @@ const props = withDefaults(
     action?: () => unknown
     /**
      * 整屏那一下：成功后一道波**从按钮本身**扩散出去（`from: 'center'`），
-     * 颜色就用**这颗按钮自己的颜色**摊成的四档（见 `sweepShadesOf`）。
+     * 颜色就用**这颗按钮自己的颜色**摊成的四档（见 `utils/glass/sweepShades`）。
      * 没有 WebGL / 视图过渡 / 开了减少动效时上游自己退化，不在这里包兜底。
      */
     sweep?: boolean
@@ -106,30 +107,6 @@ const buttonColor = computed(() => {
   return p.onSurface
 })
 
-/** `#RGB` / `#RRGGBB` → 三通道；解析不了返回 null（调用方回落到黑色，不至于抛错） */
-function parseHex(hex: string): [number, number, number] | null {
-  const raw = hex.trim().replace('#', '')
-  const full = raw.length === 3 ? raw.split('').map((c) => c + c).join('') : raw
-  if (!/^[0-9a-f]{6}$/i.test(full)) return null
-  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as [number, number, number]
-}
-
-/** 把 `base` 朝 `target` 混 k（0 = 原色，1 = 目标色） */
-function mixHex(base: string, target: string, k: number): string {
-  const a = parseHex(base) ?? [0, 0, 0]
-  const b = parseHex(target) ?? [0, 0, 0]
-  const at = (x: number, y: number) => Math.round(x + (y - x) * k).toString(16).padStart(2, '0')
-  return `#${at(a[0], b[0])}${at(a[1], b[1])}${at(a[2], b[2])}`
-}
-
-/**
- * 把按钮色摊成 sweep 要的四档 —— 从波的**背面到正面**：深 / 本色 / 浅 / 淡。
- * 走向照上游 demo 那一组（`BLUE = ['#0b3fb8', '#0a6cff', '#5aa9ff', '#d6e9ff']`）：深一档、本色、提亮两档。
- */
-function sweepShadesOf(base: string): string[] {
-  return [mixHex(base, '#000000', 0.45), base, mixHex(base, '#ffffff', 0.4), mixHex(base, '#ffffff', 0.82)]
-}
-
 const islandProps = computed(() => ({
   label: props.label,
   icon: props.icon,
@@ -142,7 +119,7 @@ const islandProps = computed(() => ({
   errorLabel: props.errorLabel,
   resetAfter: props.resetAfter,
   action: () => props.action?.(),
-  sweep: props.sweep ? { from: 'center' as const, colors: sweepShadesOf(buttonColor.value) } : false,
+  sweep: props.sweep ? { from: 'center' as const, colors: sweepShades(buttonColor.value) } : false,
 }))
 
 function attach() {
