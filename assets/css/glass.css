@@ -102,3 +102,41 @@ html.glass {
   box-shadow: none;
 }
 
+/*
+ * 玻璃动作按钮的着色（台账 #4）。
+ *
+ * ⚠️ 颜色**只能**走这几个类，绝不能给上游传 `style`：上游 `glass-action-button.tsx` 自己设了 inline
+ * `paddingRight`（给水滴留位），外界传 `style` 会把整条 style 冲掉 ⇒ 水滴压到文案上（2026-12-09 因此撤回）。
+ * 取 Vuetify 的运行时主题变量（它们的值是 `R G B` 三段），所以明暗两档与换主题都跟得上，不写死品牌色。
+ * 口径与 `components/GlassButton.vue` 的同一套 tone：primary / success = 着色玻璃；warning = 只染字；
+ * `--surface` = 实体底（面板色 + 一道细边，照上游 demo 的 Cancel）。
+ */
+.glass-action-button--primary {
+  background-color: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+}
+
+.glass-action-button--success {
+  background-color: rgb(var(--v-theme-success));
+  color: rgb(var(--v-theme-on-success));
+}
+
+.glass-action-button--warning {
+  color: rgb(var(--v-theme-warning));
+}
+
+.glass-action-button--surface {
+  background-color: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  border: 1px solid rgb(var(--v-theme-on-surface) / 0.15);
+}
+
+.glass-action-button--surface.glass-action-button--warning {
+  color: rgb(var(--v-theme-warning));
+}
+
+[data-theme='dark'] .glass-action-button--surface,
+.dark .glass-action-button--surface {
+  border-color: rgb(var(--v-theme-on-surface) / 0.45);
+}
+

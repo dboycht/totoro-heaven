@@ -50,8 +50,14 @@ const props = withDefaults(
     resetAfter?: number
     /** ⭐ 返回 promise 的动作；pending 一直持续到它落定 */
     action?: () => unknown
+    /**
+     * 整屏那一下：成功后一道波**从按钮本身**扩散出去（`from: 'center'`），
+     * 颜色就用**这颗按钮自己的颜色**摊成的四档（见 `sweepShadesOf`）。
+     * 没有 WebGL / 视图过渡 / 开了减少动效时上游自己退化，不在这里包兜底。
+     */
+    sweep?: boolean
   }>(),
-  { size: 'md', tone: 'plain', surface: false, disabled: false },
+  { size: 'md', tone: 'plain', surface: false, disabled: false, sweep: false },
 )
 
 const { mode, resolvedTheme } = useAppTheme()
@@ -60,7 +66,7 @@ const host = ref<HTMLElement | null>(null)
 let root: ReturnType<typeof mountActionButton> | null = null
 
 /** 主题色（与 GlassButton 同源）：不写死品牌色，取不到就退回浅色主题的值 */
-const FALLBACK = { primary: '#2E7D32', success: '#2E7D32', warning: '#EF6C00', onPrimary: '#ffffff', onSuccess: '#ffffff' }
+const FALLBACK = { primary: '#2E7D32', success: '#2E7D32', warning: '#EF6C00' }
 const vtTheme = (() => {
   try {
     return useTheme()
@@ -75,11 +81,8 @@ const palette = computed(() => {
     primary: c.primary || FALLBACK.primary,
     success: c.success || FALLBACK.success,
     warning: c.warning || FALLBACK.warning,
-    onPrimary: c['on-primary'] || FALLBACK.onPrimary,
-    onSuccess: c['on-success'] || FALLBACK.onSuccess,
     surface: c.surface || (dark ? '#282828' : '#ffffff'),
     onSurface: dark ? '#ffffff' : '#171717',
-    surfaceBorder: dark ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.15)',
   }
 })
 
@@ -90,37 +93,57 @@ const fallback = computed(() => {
   return { color: undefined, variant: 'text' as const }
 })
 
-const islandProps = computed(() => {
+/**
+ * 「这颗按钮自己的颜色」—— 与 `assets/css/glass.css` 里 `.glass-action-button--<tone>` 的底色同源
+ * （清透那一档没有底色，就用它的字色当基准）。
+ */
+const buttonColor = computed(() => {
   const p = palette.value
-  const tinted = props.surface || props.tone === 'primary' || props.tone === 'success'
-  const background = props.surface ? p.surface : props.tone === 'primary' ? p.primary : props.tone === 'success' ? p.success : undefined
-  const color = props.surface
-    ? props.tone === 'warning'
-      ? p.warning
-      : p.onSurface
-    : props.tone === 'primary'
-      ? p.onPrimary
-      : props.tone === 'success'
-        ? p.onSuccess
-        : props.tone === 'warning'
-          ? p.warning
-          : undefined
-  return {
-    label: props.label,
-    icon: props.icon,
-    size: props.size,
-    material: tinted ? ('tinted' as const) : ('clear' as const),
-    background,
-    color,
-    borderColor: props.surface ? p.surfaceBorder : undefined,
-    disabled: props.disabled,
-    pendingLabel: props.pendingLabel,
-    successLabel: props.successLabel,
-    errorLabel: props.errorLabel,
-    resetAfter: props.resetAfter,
-    action: () => props.action?.(),
-  }
+  if (props.surface) return p.surface
+  if (props.tone === 'primary') return p.primary
+  if (props.tone === 'success') return p.success
+  if (props.tone === 'warning') return p.warning
+  return p.onSurface
 })
+
+/** `#RGB` / `#RRGGBB` → 三通道；解析不了返回 null（调用方回落到黑色，不至于抛错） */
+function parseHex(hex: string): [number, number, number] | null {
+  const raw = hex.trim().replace('#', '')
+  const full = raw.length === 3 ? raw.split('').map((c) => c + c).join('') : raw
+  if (!/^[0-9a-f]{6}$/i.test(full)) return null
+  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as [number, number, number]
+}
+
+/** 把 `base` 朝 `target` 混 k（0 = 原色，1 = 目标色） */
+function mixHex(base: string, target: string, k: number): string {
+  const a = parseHex(base) ?? [0, 0, 0]
+  const b = parseHex(target) ?? [0, 0, 0]
+  const at = (x: number, y: number) => Math.round(x + (y - x) * k).toString(16).padStart(2, '0')
+  return `#${at(a[0], b[0])}${at(a[1], b[1])}${at(a[2], b[2])}`
+}
+
+/**
+ * 把按钮色摊成 sweep 要的四档 —— 从波的**背面到正面**：深 / 本色 / 浅 / 淡。
+ * 走向照上游 demo 那一组（`BLUE = ['#0b3fb8', '#0a6cff', '#5aa9ff', '#d6e9ff']`）：深一档、本色、提亮两档。
+ */
+function sweepShadesOf(base: string): string[] {
+  return [mixHex(base, '#000000', 0.45), base, mixHex(base, '#ffffff', 0.4), mixHex(base, '#ffffff', 0.82)]
+}
+
+const islandProps = computed(() => ({
+  label: props.label,
+  icon: props.icon,
+  size: props.size,
+  tone: props.tone,
+  surface: props.surface,
+  disabled: props.disabled,
+  pendingLabel: props.pendingLabel,
+  successLabel: props.successLabel,
+  errorLabel: props.errorLabel,
+  resetAfter: props.resetAfter,
+  action: () => props.action?.(),
+  sweep: props.sweep ? { from: 'center' as const, colors: sweepShadesOf(buttonColor.value) } : false,
+}))
 
 function attach() {
   if (!host.value || root) return

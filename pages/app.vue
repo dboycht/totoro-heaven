@@ -68,8 +68,8 @@
             :cache-token-mask="cacheTokenMask"
             :acquired-this-visit="tokenAcquiredThisVisit"
             :real-task="realTask"
+            :token-scan-action="doTokenScan"
             @load-real="doLoadReal"
-            @token-scan="doTokenScan"
             @enable-demo="doEnableDemo"
             @logout="doLogout"
             @clear-all="confirmClearOpen = true"
@@ -455,11 +455,32 @@ onUnmounted(() => {
   stopScanPolling()
 })
 
-const doTokenScan = async () => {
-  if (tokenScanState.running) return
+/** 本次扫描的落定句柄（`doTokenScan` 用；见它的返回值说明） */
+let finishScan: ((ok: boolean) => void) | null = null
+
+/** 叫一次落定并清掉句柄（幂等：只有第一次生效，之后重复调用都忽略） */
+const settleTokenScan = (ok: boolean) => {
+  const done = finishScan
+  finishScan = null
+  done?.(ok)
+}
+
+/**
+ * 「一键获取 token」的真实链路。
+ *
+ * 返回值（2026-12-10 起）：**`Promise<boolean>`** —— `true` = 拿到 token 并已写入会话，`false` = 失败 / 超时 / 启动异常。
+ * 为什么要能"等"：玻璃动作按钮（`GlassActionButton`）的 pending 挂在它返回的 promise 上，整屏那道 sweep 也要在这之后才播。
+ * 为什么不 reject：本函数还有别的调用点（教程里那颗按钮），布尔更好收口；需要"失败即拒绝"的地方由 UI 层翻（见 `HomeTokenCard`）。
+ */
+const doTokenScan = async (): Promise<boolean> => {
+  if (tokenScanState.running) return false
   tokenScanState.running = true
   tokenScanState.phase = 'scanning'
   tokenScanState.message = '正在启动扫描器…'
+  /** 本次扫描的落定句柄：每个终态分支（ready / error / 超时 / 连续失败 / 启动异常）都要叫一次 */
+  const settled = new Promise<boolean>((resolve) => {
+    finishScan = resolve
+  })
   // 云式顶部提示：这是"读取数据"的入口，用户 2026-09-17 要求用云提示（点一下可关）
   showSnackbar('正在从微信小程序进程读取登录凭据…', 'info')
   logInfo('token', '点击「一键获取 token」')
@@ -517,6 +538,7 @@ const doTokenScan = async () => {
             // 写入会话（只存本机 localStorage）；随后自动读取真实数据
             session.value = { token: st.token, baseUrl: session.value?.baseUrl ?? DEMO_SESSION.baseUrl, userInfo: session.value?.userInfo }
             tokenScanState.running = false
+            settleTokenScan(true)
             logInfo('token', 'token 就绪，已写入会话', {
               masked: st.masked,
               fingerprint: st.fingerprint,
@@ -529,6 +551,7 @@ const doTokenScan = async () => {
           } else if (st.phase === 'error' || st.phase === 'idle') {
             stopScanPolling()
             tokenScanState.running = false
+            settleTokenScan(false)
             logWarn('token', `取 token 失败：${st.message ?? ''}`, { phase: st.phase })
             /** 🆕 同时记进诊断时间线（见 `reportScanFailure` 的说明） */
             reportScanFailure(st.message || '（没有原因文本）', { phase: st.phase, where: 'status' })
@@ -538,6 +561,7 @@ const doTokenScan = async () => {
             tokenScanState.phase = 'error'
             tokenScanState.message = '扫描超时：请确认电脑版微信已打开并登录小程序，然后重试'
             tokenScanState.running = false
+            settleTokenScan(false)
             logWarn('token', '取 token 超时（70 秒）')
             /** 🆕 超时也记进时间线（它同样是"一次没成功的复现"） */
             reportScanFailure(tokenScanState.message, { phase: 'error', where: 'timeout' })
@@ -558,6 +582,7 @@ const doTokenScan = async () => {
             tokenScanState.phase = 'error'
             tokenScanState.message = '读取扫描状态失败（本机端点连续 5 次无响应）——请重试，或改用「抓包粘贴 token」路线'
             tokenScanState.running = false
+            settleTokenScan(false)
             showSnackbar(tokenScanState.message, 'error')
           }
         }
@@ -567,8 +592,10 @@ const doTokenScan = async () => {
     tokenScanState.phase = 'error'
     tokenScanState.message = err instanceof Error ? err.message : '启动扫描失败'
     tokenScanState.running = false
+    settleTokenScan(false)
     logError('token', '启动扫描失败', { message: tokenScanState.message })
     showSnackbar(`取 token 失败：${tokenScanState.message}`, 'error')
   }
+  return settled
 }
 </script>

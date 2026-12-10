@@ -24,14 +24,23 @@
           :loading="realStatus === 'loading'"
           @click="emit('load-real')"
         />
-        <GlassButton
+        <!--
+          2026-12-10（用户口径）：换成上游 `GlassActionButton` 并把整屏那一下交出去 ——
+          `sweep` 的扩散中心是按钮自己（`from: 'center'`），颜色取这颗按钮的颜色（`tone="success"` 的绿）。
+          用法判据见 SKILL §2 选型表："改变整屏的那一步 ⇒ GlassActionButton + sweep"。
+          ⚠️ 不要在外面再拼 loading：pending 由 `action` 返回的 promise 决定（见 components/GlassActionButton.vue）。
+        -->
+        <GlassActionButton
           label="一键获取 token"
           icon="token-scan"
           tone="success"
-          :loading="tokenScanState.running || testScanBusy"
-          :pending-label="tokenScanState.running || testScanBusy ? '获取中…' : undefined"
           :disabled="isMac && !testAllowScan"
-          @click="onTokenScanClick"
+          pending-label="获取中…"
+          success-label="已获取"
+          error-label="获取失败，可重试"
+          :reset-after="3000"
+          sweep
+          :action="tokenScanRun"
         />
         <GlassButton label="载入演示数据（试界面）" icon="demo" surface @click="emit('enable-demo')" />
         <GlassButton v-if="isLoggedIn" label="清除会话" icon="logout" surface @click="emit('logout')" />
@@ -162,7 +171,7 @@
 import type { MpSunrunTask } from '~/src/mp/types'
 
 /** 工作台「会话与真实 token」卡：token 录入 / 读取真实数据 / 一键获取 token / 演示入口 / 上次任务恢复 */
-defineProps<{
+const props = defineProps<{
   manualToken: string
   isLoggedIn: boolean
   realStatus: 'idle' | 'loading' | 'ready' | 'error'
@@ -178,12 +187,17 @@ defineProps<{
    *  恢复态（重开页面自动恢复的旧会话）不算 ⇒ 「复制 token」与「已获取」横幅都不出现 */
   acquiredThisVisit: boolean
   realTask: MpSunrunTask | null
+  /**
+   * 「一键获取 token」的动作（2026-12-10 起由玻璃动作按钮调用）。
+   * 约定：**返回 promise，`true` = 拿到 token 并已开始读真实数据、`false` = 失败/超时**。
+   * 不用 `reject`：这条链路还有别的调用点（教程里那颗按钮），布尔更好收口。
+   */
+  tokenScanAction: () => Promise<boolean>
 }>()
 
 const emit = defineEmits<{
   'update:manualToken': [value: string]
   'load-real': []
-  'token-scan': []
   'enable-demo': []
   logout: []
   'clear-all': []
@@ -219,26 +233,32 @@ const testPhaseText = computed(() =>
 const runTestScan = () => {
   testTimers.forEach(clearTimeout)
   testPhase.value = 'scanning'
-  testTimers = [
-    setTimeout(() => {
-      testPhase.value = 'validating'
-    }, 800),
-    setTimeout(() => {
-      testPhase.value = 'ready'
-    }, 1600),
-    setTimeout(() => {
-      testPhase.value = null
-    }, 3200),
-  ]
+  // 返回 promise：玻璃动作按钮的 pending 就挂在这上面（三段假跑演完才算落定）
+  return new Promise<void>((done) => {
+    testTimers = [
+      setTimeout(() => {
+        testPhase.value = 'validating'
+      }, 800),
+      setTimeout(() => {
+        testPhase.value = 'ready'
+      }, 1600),
+      setTimeout(() => {
+        testPhase.value = null
+        done()
+      }, 3200),
+    ]
+  })
 }
 
-/** 「一键获取 token」的唯一入口：Mac 测试开关打开时假跑，其余照旧 `emit('token-scan')` */
-const onTokenScanClick = () => {
-  if (testScanMode.value) {
-    runTestScan()
-    return
-  }
-  emit('token-scan')
+/**
+ * 玻璃动作按钮的动作（唯一入口）：Mac 测试开关打开时假跑，其余交给真实链路。
+ * 上游约定：**返回 promise，reject = 失败态**；真实链路只回报一个布尔（失败不抛，免得其它调用点要跟着包 catch），
+ * 所以在这里把 `false` 翻成 reject。
+ */
+const tokenScanRun = async () => {
+  if (testScanMode.value) return runTestScan()
+  const ok = await props.tokenScanAction()
+  if (!ok) throw new Error('取 token 未成功')
 }
 
 onBeforeUnmount(() => {
