@@ -45,6 +45,8 @@ import FreePathView from '~/components/FreePathView.vue'
 import RealPathView from '~/components/RealPathView.vue'
 
 definePageMeta({
+  /** 同 `pages/runs/[tab].vue`：分组级常量 key ⇒ 换子页不重建页面，子页标签条（玻璃岛）留在原地，透镜能滑过去 */
+  key: 'field',
   validate: (route) => ['track-editor', 'mornsign-zone', 'free-path', 'real-path'].includes(String(route.params.tab ?? '')),
 })
 

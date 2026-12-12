@@ -32,6 +32,14 @@
 import RunWorkspace from '~/components/RunWorkspace.vue'
 
 definePageMeta({
+  /**
+   * 🆕 2026-12-12：**同一个分组内换子页时复用本页实例**。
+   * 默认 key = 插值后的路径（`/runs/sunrun` ≠ `/runs/ytu`）⇒ 每次点子页标签都重建整页，
+   * 子页标签条（玻璃岛）跟着卸载重建，透镜没有"从哪来"，滑动动画就没了。
+   * 给一个**分组级常量 key** 后，换子页只换路由参数，岛留在原地 ⇒ 透镜照常滑过去。
+   * 判据：点「研途健行」时 `[data-glass-host][aria-label="跑步子页"]` 的 DOM 节点不换（灯芯不重建）。
+   */
+  key: 'runs',
   validate: (route) => ['sunrun', 'ytu', 'freerun'].includes(String(route.params.tab ?? '')),
 })
 
