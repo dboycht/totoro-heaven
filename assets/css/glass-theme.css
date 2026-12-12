@@ -328,3 +328,40 @@ html.glass .glass-card-panel.is-on .v-card {
   backdrop-filter: none !important;
   border-radius: 22px !important;
 }
+
+/* ===================================================================================
+ * 折叠面板扁平化（2026-12-12 用户口径："那你这个扁平化设计得了"）
+ *
+ * 判据：玻璃档里，`v-expansion-panels` 不再画自己的白盒子（背景 / 圆角 / 投影都没有），
+ * 只留**标题行 + 一条底线**；标题与正文的左右内边距收成 4px，让它和卡片内容左对齐。
+ * 面板的"面"由外层玻璃面板提供 —— 玻璃上再贴一层白纸正是这套皮肤此前最丑的时刻。
+ *
+ * 影响范围：`html.glass` 下的全部折叠面板（口径说明 / 日志详情 / 报文预览 / 诊断导出 / 签到结果）。
+ * 非玻璃档一个字不动。
+ * =================================================================================== */
+html.glass .v-expansion-panel {
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.10);
+}
+
+html.glass.dark .v-expansion-panel {
+  border-bottom-color: rgba(255, 255, 255, 0.12);
+}
+
+html.glass .v-expansion-panel-title {
+  padding-inline: 4px !important;
+  min-height: 40px !important;
+}
+
+html.glass .v-expansion-panel-text__wrapper,
+html.glass .v-expansion-panel-text {
+  padding-inline: 4px !important;
+}
+
+/* 展开时 Vuetify 给面板加一层过渡底 —— 扁平档不要它 */
+html.glass .v-expansion-panel--active,
+html.glass .v-expansion-panel-title--active {
+  background: transparent !important;
+}
