@@ -318,6 +318,8 @@ html.glass .glass-card-panel.is-on.is-fill > .glass-card-panel__content {
 
 /* 面板里的 v-card 交出"面"，免得玻璃上再叠一层 CSS 玻璃（两层玻璃 = 灰蒙蒙） */
 html.glass .glass-card-panel.is-on .v-card {
+  /* 立即交出背景，避免 GlassPopup 首次取色时把淡出中的深色卡片当作底色。 */
+  transition-property: box-shadow, opacity;
   background-color: transparent !important;
   background-image: none !important;
   border: 0 !important;
