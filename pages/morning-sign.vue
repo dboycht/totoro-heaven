@@ -24,7 +24,9 @@
       </div>
     </v-alert>
 
-    <v-card>
+    <!-- 玻璃档：卡片交给引擎画（`GlassCardPanel`）；非玻璃档外壳 display:contents，等于没有这一层 -->
+    <GlassCardPanel :fill="false">
+      <v-card>
       <v-card-title class="d-flex align-center flex-wrap ga-2">
         <span class="text-subtitle-1">签到任务</span>
         <v-chip v-if="status === 'ready'" size="small" color="success" variant="tonal">需要签到</v-chip>
@@ -156,11 +158,13 @@
           </v-alert>
         </template>
       </v-card-text>
-    </v-card>
+      </v-card>
+    </GlassCardPanel>
 
     <!-- 🆕 2026-09-21：本月签到记录（修"签到记录读不出数据"：入参补齐 termId/monthId + 新增展示区）
          ⚠️ 只读：只是查询历史，不会提交任何东西。 -->
-    <v-card class="mt-4">
+    <GlassCardPanel :fill="false" class="mt-4">
+      <v-card>
       <v-card-title class="d-flex align-center flex-wrap ga-2 text-subtitle-1">
         <v-icon class="mr-1">mdi-calendar-check-outline</v-icon>签到记录（按月）
         <v-spacer />
@@ -214,7 +218,8 @@
         </template>
         <div v-else class="text-body-2 text-medium-emphasis">点「刷新」读取该月记录（只读，不会提交任何东西）</div>
       </v-card-text>
-    </v-card>
+      </v-card>
+    </GlassCardPanel>
 
     <!-- 显式确认：提交是"替你在服务端记一次到场"，必须由本人点 -->
     <v-dialog v-model="confirmOpen" max-width="520">

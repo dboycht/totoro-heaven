@@ -24,7 +24,9 @@
       <slot />
     </template>
 
-    <v-card v-else>
+    <!-- 玻璃档：整张分组卡交给引擎画（`GlassCardPanel`）；非玻璃档外壳 `display: contents`，等于没有这一层 -->
+    <GlassCardPanel v-else :fill="false">
+      <v-card>
       <v-card-title class="d-flex align-center flex-wrap ga-2">
         <v-icon>{{ group.icon }}</v-icon>
         <span class="text-subtitle-1">{{ group.label }}</span>
@@ -48,7 +50,8 @@
       <v-card-text>
         <slot />
       </v-card-text>
-    </v-card>
+      </v-card>
+    </GlassCardPanel>
   </div>
 </template>
 

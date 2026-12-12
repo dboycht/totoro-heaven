@@ -27,7 +27,9 @@
     </v-alert>
 
     <!-- 当前版本：贺图 + 更新日志 -->
-    <v-card class="version-card">
+    <!-- 玻璃档：卡片交给引擎画（`GlassCardPanel`）；非玻璃档外壳 display:contents，等于没有这一层 -->
+    <GlassCardPanel :fill="false" class="version-card">
+      <v-card>
       <v-card-title class="d-flex align-center flex-wrap ga-2">
         <v-icon :color="entry.channel === 'stable' ? 'success' : 'primary'" class="mr-1">
           {{ entry.channel === 'stable' ? 'mdi-star-circle-outline' : 'mdi-test-tube' }}
@@ -61,7 +63,8 @@
           </v-col>
         </v-row>
       </v-card-text>
-    </v-card>
+      </v-card>
+    </GlassCardPanel>
   </div>
 </template>
 
