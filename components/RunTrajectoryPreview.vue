@@ -540,7 +540,10 @@ watch(
 </script>
 
 <template>
-  <v-card class="mt-4">
+  <!-- 🆕 2026-12-12（用户口径"CSS 画的卡片都换成玻璃"）：这张卡之前漏了，仍是纯 CSS 皮肤 ⇒ 交给引擎画。
+       非玻璃档外壳 display:contents，等于没有这一层。 -->
+  <GlassCardPanel :fill="false" class="mt-4">
+  <v-card>
     <v-card-title class="text-subtitle-1 d-flex flex-wrap align-center ga-2">
       轨迹预览
       <span class="text-caption text-medium-emphasis">（矢量图，离线绘制、不请求底图）</span>
@@ -661,6 +664,7 @@ watch(
       <div v-else class="text-caption text-medium-emphasis">还没有轨迹（先「开始跑步」生成并结算）</div>
     </v-card-text>
   </v-card>
+  </GlassCardPanel>
 </template>
 
 <style scoped>
