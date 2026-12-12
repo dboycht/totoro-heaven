@@ -7,16 +7,35 @@
  * 边界（与 `components/glass-nav/nav.tsx` 同口径）：
  *   ① 这个文件**只转述**：有哪些标签、亮哪个、写什么字都由 Vue 侧传进来；不读路由、不读主题、不碰数据。
  *   ② 不写任何"像玻璃"的样式（外观全部来自上游组件与引擎）。
- *   ③ 图标用 MDI 字体（`<span class="mdi mdi-…" />`）：这两处标签的图标本来就在 `pages/<分组>/[tab].vue`
- *      的 `GROUP.tabs` 里写成 MDI 名，直接沿用，不为此另造一张映射表（顶栏那张 Hugeicons 表是为另一套图标建的）。
- *      ⚠️ 尺寸用**内联 style** 而不是 Tailwind 类：岛目录不在 `tailwind.config.cjs` 的 `content` 扫描范围里，
- *      新写的 `text-*` / `size-*` 类不会被生成（见 `ERROR.md` E133）。
+ *   ③ 图标是**内联 SVG**（Hugeicons），不是 MDI 字体：透镜扫过时要把背后的 DOM 拍成快照，
+ *      而 MDI 的字形在 `::before` 里 —— 伪元素进不了快照，图标会在动画里消失（见下面 `ICONS` 的注释）。
  *   ④ 选中交回 Vue（`onNavigate`）：上游渲染的是按钮而非链接，路由跳转由壳层执行。
  */
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
+import { EditRoadIcon, MapPinIcon, MapsEditingIcon, Route01Icon, RunningShoesIcon, Sun02Icon } from '@hugeicons/core-free-icons'
 import { createElement } from 'react'
 import type { Root } from 'react-dom/client'
 import { mountGlass } from '../../glass/mount'
 import { GlassTabs } from '../../glass/liquid-glass'
+
+/**
+ * 子页图标：**必须是真 SVG（Hugeicons），不能用 MDI 字体类**。
+ *
+ * ⚠️ 2026-12-12 实测（用户反馈"点下去移动时图标会消失"）：引擎画透镜时要把控件背后的 DOM
+ *    拍成一张图（`dom-snapshot.ts`），而 MDI 图标是 `::before` 里放字形 —— **伪元素进不了那张快照**。
+ *    于是透镜扫过时文字在、图标没了，停下来才又出现。顶栏那颗本来就用 Hugeicons（内联 `<svg>`），所以没问题。
+ *    SKILL §3 的"看不见清单"里已经有 `::before` / `::after`，这里是它在图标上的具体表现。
+ *
+ * 键沿用 `GROUP.tabs` 里的 MDI 名（那是给非玻璃档 `v-tab` 用的），只在这一处翻译成 SVG。
+ */
+const ICONS: Record<string, IconSvgElement> = {
+  'mdi-white-balance-sunny': Sun02Icon,
+  'mdi-map-marker-path': Route01Icon,
+  'mdi-run': RunningShoesIcon,
+  'mdi-vector-polyline': EditRoadIcon,
+  'mdi-map-marker-radius-outline': MapPinIcon,
+  'mdi-vector-curve': MapsEditingIcon,
+}
 
 export type GlassSubtabItem = {
   /** 子页 key（= 路由段），如 `sunrun` */
@@ -46,7 +65,7 @@ export function GlassSubtabRow({ items, active, ariaLabel, onNavigate }: GlassSu
       options={items.map((item) => ({
         value: item.value,
         label: item.label,
-        icon: item.icon ? <span className={`mdi ${item.icon}`} style={{ fontSize: 18, lineHeight: 1 }} aria-hidden /> : undefined,
+        icon: item.icon && ICONS[item.icon] ? <HugeiconsIcon icon={ICONS[item.icon]!} /> : undefined,
       }))}
     />
   )
