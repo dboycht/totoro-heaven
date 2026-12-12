@@ -16,6 +16,7 @@ import {
   HistoryIcon,
   Logout01Icon,
   Radar01Icon,
+  Route02Icon,
   TaskDaily01Icon,
   WorkoutRunIcon,
 } from '@hugeicons/core-free-icons'
@@ -33,6 +34,7 @@ export type GlassIconName =
   | 'drop-cache'
   | 'run'
   | 'records'
+  | 'settle'
 
 export const GLASS_ICONS: Record<GlassIconName, IconSvgElement> = {
   'load-real': CloudDownloadIcon,
@@ -45,4 +47,5 @@ export const GLASS_ICONS: Record<GlassIconName, IconSvgElement> = {
   'drop-cache': Delete02Icon,
   run: WorkoutRunIcon,
   records: TaskDaily01Icon,
+  settle: Route02Icon,
 }

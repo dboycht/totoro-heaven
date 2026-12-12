@@ -892,16 +892,22 @@
                    真实路径预设不模拟 —— 按钮换成"原样载入并结算"（轨迹=导出的原始点列，
                    里程原样，配速/用时取归档里的真实记录，读不出才按当前配速重算）；普通预设仍是「开始跑步」模拟。
                    ⚠️ 故意拆成两个按钮（不是一个按钮换文案）：R9 守卫与注入自测按「开始跑步」字面量定位。 -->
-              <v-btn
+              <!-- 🆕 2026-12-12（用户口径"这个结算按钮也换一下，并加 sweep"）：
+                   玻璃档换成上游 `GlassActionButton` —— 它是"一个动作的异步结果要显示在按钮上"那一档（SKILL §2），
+                   `sweep` 让整屏从这颗按钮扩散一道波（`from: 'center'`，颜色由按钮自身的绿摊出来）。
+                   非玻璃档仍是原来那颗实心 `v-btn`（观感逐字不变）。 -->
+              <GlassActionButton
                 v-if="(run.status === 'idle' || run.status === 'finished') && isRealPathRun"
-                color="primary"
-                block
-                prepend-icon="mdi-vector-polyline"
+                label="结算（真实路径）"
+                icon="settle"
+                tone="primary"
+                pending-label="结算中…"
+                success-label="已结算"
+                :reset-after="1500"
                 :disabled="!canStart"
-                @click="doStart"
-              >
-                结算（真实路径）
-              </v-btn>
+                sweep
+                :action="settleAction"
+              />
               <v-btn
                 v-else-if="run.status === 'idle' || run.status === 'finished'"
                 color="primary"
@@ -1938,6 +1944,16 @@ watchEffect(() => {
  *
  * 修法：**不再依赖那个副本** —— 每次开跑都以**当前标签**为准写回，再交给 runner 生成/结算。
  */
+/**
+ * 「结算（真实路径）」交给玻璃动作按钮的动作：上游按返回的 promise 决定 pending 的长度，
+ * 而结算本身是**同步的本地计算**（`doStart` 立马落定）⇒ 包一层已解决的 promise 即可，
+ * 不要在这里加人为延时（那会让人以为在等接口）。
+ */
+const settleAction = (): Promise<void> => {
+  doStart()
+  return Promise.resolve()
+}
+
 const doStart = () => {
   run.value.runType = tabRunType.value
   /**

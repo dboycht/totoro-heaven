@@ -17,5 +17,6 @@ export const GLASS_MDI_ICONS: Record<GlassIconName, string> = {
   restore: 'mdi-history',
   'drop-cache': 'mdi-delete-outline',
   run: 'mdi-run',
+  settle: 'mdi-vector-polyline',
   records: 'mdi-format-list-bulleted',
 }
