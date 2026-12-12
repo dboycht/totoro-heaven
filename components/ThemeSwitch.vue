@@ -3,8 +3,21 @@
     主题切换控件（2026-12-08）：顶栏一枚图标按钮，点开分两组选。
     上面一组是普通外观（浅色 / 深色 / 跟随系统），下面一组是液态玻璃皮肤（浅色 / 深色 / 自动切换）。
     图标本身反映当前生效的主题，标题里写明当前状态。
+
+    🆕 2026-12-12：玻璃档改用上游 `GlassMenu`（`components/GlassThemeMenu.vue`，移植台账 #12）——
+    触发按钮与清单整块交给引擎画；其余档仍是下面这份 Vuetify `v-menu`，观感逐字不变。
   -->
-  <v-menu location="bottom end" :close-on-content-click="true">
+  <!-- 玻璃档：上游 `GlassMenu`（整块玻璃清单 + 单选勾）；其余档：原来的 Vuetify `v-menu` -->
+  <GlassThemeMenu
+    v-if="glass"
+    class="mr-1"
+    :groups="groups"
+    :value="mode"
+    :icon="currentIcon"
+    label="主题切换"
+    @pick="pickFromIsland"
+  />
+  <v-menu v-else location="bottom end" :close-on-content-click="true">
     <template #activator="{ props }">
       <v-btn
         ref="activatorRef"
@@ -46,6 +59,9 @@ import { isGlassMode, useAppTheme, type ThemeMode } from '~/composables/useAppTh
 
 const { mode, resolvedTheme, setMode } = useAppTheme()
 
+/** 🆕 2026-12-12：玻璃档走上游 `GlassMenu` 岛（见 `GlassThemeMenu.vue`），其余档保持原 Vuetify 菜单 */
+const glass = computed(() => isGlassMode(mode.value))
+
 /**
  * 🆕 2026-12-09：把**触发它的这枚按钮**交给 `setMode` —— 切到「液态玻璃浅色」时，
  * 整页扫过的环从这个按钮的**中心**开出（用户口径：中心从右上角那个主题按钮开始扩散）。
@@ -55,6 +71,14 @@ const activatorRef = ref<{ $el?: HTMLElement } | null>(null)
 function pick(m: ThemeMode): void {
   const el = (activatorRef.value?.$el as HTMLElement | undefined) ?? null
   setMode(m, el)
+}
+
+/**
+ * 玻璃岛选完后回来（2026-12-12）：它把**触发器元素**一起交回，扫过动画的圆心才不会丢
+ * （`setMode` 只在切到 `glass-light` 时用这个参数）。
+ */
+function pickFromIsland(value: string, control: Element | null): void {
+  setMode(value as ThemeMode, control)
 }
 
 interface Option {
