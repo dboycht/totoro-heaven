@@ -3037,9 +3037,29 @@ const submitSweepColors = computed(() => {
 /** 演示态"只演动画"的开关（有真实任务时不显示，也不该被用到） */
 const demoSubmitDemo = ref(false)
 
+/**
+ * 「确认提交」这一下的过场节奏（只影响本次调用，不改 kit 的 `SWEEP`）。
+ *
+ * ⚠️ 2026-12-13 用户报「点了以后要等一会儿才播」：kit 默认 `gather: 1500` + `snap: 700`
+ *    ⇒ 波要 ~2.2 秒才起跑（实测 1789 ms）。`gather` 是"页面倾进来"的时长，**同时也是 `work` 的最短等待**；
+ *    我们这里没有要等的请求（`work: Promise.resolve()`），1500 ms 纯属白等。
+ *    压到"倾一下"就够：波在点击后约 0.1 秒起跑，正好压在确认框淡出的那一下。
+ *    判据（可执行）：`确认提交` 的 click 到 `html[data-sweep]` 出现 < 300 ms
+ *    （`data-sweep` 是在 `turn()` 里、波起跑前打上的，2026-12-13 实测修前 1789 ms / 修后见日志）。
+ */
+const SUBMIT_SWEEP_TUNE = { gather: 80, snap: 120, letGo: 200, run: 1500 } as const
+
 /** 播一次过场；引擎/浏览器不支持时 `sweepPage` 自己返回 false（那就安静地不播，绝不阻断提交） */
 const playSubmitSweep = (from: ReturnType<typeof sweepFrom>) => {
-  sweepPage({ ...from, keep: undefined, under: null, colors: submitSweepColors.value, work: Promise.resolve(), change: () => {} })
+  sweepPage({
+    ...from,
+    keep: undefined,
+    under: null,
+    colors: submitSweepColors.value,
+    tune: SUBMIT_SWEEP_TUNE,
+    work: Promise.resolve(),
+    change: () => {},
+  })
 }
 
 /**
