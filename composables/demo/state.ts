@@ -57,6 +57,36 @@ import {
 
 export type RunStatus = 'idle' | 'running' | 'paused' | 'finished'
 
+/**
+ * 🆕 2026-12-13（用户口径「演示模式多做一些，让我能够验收」）：
+ * **显式载入过演示数据**这件事要能活过刷新 —— 否则验收时随手 ⌘R 一下，所有页面就空了，
+ * 还得回工作台重点一次「载入演示数据」。
+ *
+ * 口径（三条都成立才算数）：
+ *   ① 只有用户**主动点**「载入演示数据」才写这个标记（默认状态仍然零假数据，1.1.3 的口径不变）；
+ *   ② 顶栏那枚「演示数据（不发请求）」chip 会常驻（`layouts/default.vue`），一眼看得出是假数据；
+ *   ③ 读真实数据（`disableDemo()`）或「清空本机数据」时**立即清掉**，下次启动回到干净状态。
+ */
+export const DEMO_MODE_KEY = 'totoro_demo_mode_v1'
+
+/** 读标记（隐私模式下 localStorage 可能抛错 ⇒ 当作"没开过"） */
+export function readDemoModeFlag(): boolean {
+  try {
+    return localStorage.getItem(DEMO_MODE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeDemoModeFlag(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(DEMO_MODE_KEY, '1')
+    else localStorage.removeItem(DEMO_MODE_KEY)
+  } catch {
+    /* localStorage 被禁用：本会话内演示态照常工作，只是刷新后会丢 —— 不值得打扰用户 */
+  }
+}
+
 /** 演示用的采样步长（米）：2000 点太多，20m 足够展示算法；真实提交建议 2m */
 export const DEMO_STEP_M = 20
 
@@ -340,6 +370,8 @@ export function useDemoState(hooks: DemoStateHooks) {
    */
   const enableDemo = (mode: 'sunrun' | 'ytu' = 'sunrun') => {
     demoMode.value = true
+    /** 记住"用户主动开过演示"这件事：刷新后还能回来（见 `DEMO_MODE_KEY` 的三条口径） */
+    writeDemoModeFlag(true)
     /**
      * 🆕 2026-11-24（演示模式补齐）：演示任务分两种形态 ——
      *   · `sunrun`（默认）：下发两条线路，走阳光跑/自由跑那套界面；
@@ -357,6 +389,7 @@ export function useDemoState(hooks: DemoStateHooks) {
   /** 退出演示（例如开始读真实数据时调用）：演示预设一并摘掉（只进内存，摘掉即消失） */
   const disableDemo = () => {
     demoMode.value = false
+    writeDemoModeFlag(false)
     hooks.clearDemoPresets()
   }
 
@@ -367,6 +400,7 @@ export function useDemoState(hooks: DemoStateHooks) {
    */
   const clearLocalData = () => {
     demoMode.value = false
+    writeDemoModeFlag(false)
     hooks.clearDemoPresets()
     // ⚠️ 先停计时器再重置 run：否则计时器会继续对着**新的** idle run 状态推进（旧实现漏了这一步）
     hooks.stopRunTimer()

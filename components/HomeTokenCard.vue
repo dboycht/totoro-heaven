@@ -54,6 +54,10 @@
         <GlassButton label="载入演示数据（试界面）" icon="demo" surface @click="emit('enable-demo')" />
         <GlassButton label="清空本机数据" icon="clear-all" tone="warning" surface @click="emit('clear-all')" />
       </div>
+      <!-- 🆕 2026-12-13（用户口径"我得看啊"）：把"演示态会记住"这件事写出来，否则验收时刷新后以为丢了 -->
+      <div class="text-caption text-medium-emphasis mb-3">
+        演示态会记住：刷新、关掉重开都还在（顶栏常驻一枚「演示数据」chip）；点「清空本机数据」或读取真实账号即退出。
+      </div>
       <v-alert v-if="isMac" type="info" variant="tonal" density="compact" class="mt-2">
         Mac 版暂不支持「一键获取 token」（扫描器只支持 Windows 微信客户端）——
         请直接在上面粘贴 token，再点「读取真实账号与任务」。

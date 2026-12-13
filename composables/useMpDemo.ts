@@ -21,7 +21,15 @@ import { useTrackLibrary } from './useTrackLibrary'
 import { demoPresetDrafts } from './demo/presets'
 import { useDemoRecords } from './demo/records'
 import { useDemoRunner } from './demo/runner'
-import { useDemoState } from './demo/state'
+import { readDemoModeFlag, useDemoState } from './demo/state'
+
+/**
+ * 🆕 2026-12-13：**每次页面加载只恢复一次**演示态（用户口径"演示模式多做一些，让我能够验收"）。
+ * 为什么放在组装器而不是 `demo/state.ts`：恢复要调 `enableDemo()`，而它要 `hooks.seedDemoData()`
+ * （预置本机记录/路线库）—— 那些动作只有装配层拿得到。模块级布尔量保证多组件各调一次 `useMpDemo()`
+ * 也只恢复一次。
+ */
+let demoRestored = false
 
 // 文件级导出保持不变：原先直接在本文件声明的常量/类型现在住在 `demo/state.ts`，这里再导出 ——
 // 调用方（含 `pages/run.vue` 的显式 import）继续能 `from '~/composables/useMpDemo'` 取到它们。
@@ -61,6 +69,15 @@ export function useMpDemo() {
   })
   const records = useDemoRecords(state.demoMode)
   const runner = useDemoRunner(state, records)
+
+  /**
+   * 刷新/重进：把"上次用户主动载入过的演示数据"恢复回来（否则验收时随手 ⌘R 一下页面就空了）。
+   * 只在客户端、只读一个标记；读真实数据或「清空本机数据」时那个标记已被清掉，所以不会误开。
+   */
+  if (import.meta.client && !demoRestored) {
+    demoRestored = true
+    if (!state.demoMode.value && readDemoModeFlag()) state.enableDemo()
+  }
 
   return {
     // 状态
