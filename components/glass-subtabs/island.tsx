@@ -13,7 +13,17 @@
  *      （走 `components/glass-tabs/links.tsx`）⇒ 中键新开、右键复制链接、悬停看 URL 可用。
  */
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
-import { EditRoadIcon, MapPinIcon, MapsEditingIcon, Route01Icon, RunningShoesIcon, Sun02Icon } from '@hugeicons/core-free-icons'
+import {
+  ClipboardIcon,
+  EditRoadIcon,
+  FileSearchIcon,
+  ListViewIcon,
+  MapPinIcon,
+  MapsEditingIcon,
+  Route01Icon,
+  RunningShoesIcon,
+  Sun02Icon,
+} from '@hugeicons/core-free-icons'
 import { createElement } from 'react'
 import type { Root } from 'react-dom/client'
 import { mountGlass } from '../../glass/mount'
@@ -28,6 +38,12 @@ import { GlassTabsLinks } from '../glass-tabs/links'
  *    SKILL §3 的"看不见清单"里已经有 `::before` / `::after`，这里是它在图标上的具体表现。
  *
  * 键沿用 `GROUP.tabs` 里的 MDI 名（那是给非玻璃档 `v-tab` 用的），只在这一处翻译成 SVG。
+ *
+ * ⚠️ 这张表**必须覆盖三组分组页里出现的每一个 `icon:`**（跑步 / 我的场地 / 数据）。
+ *    少一条不会报错 —— 那个标签在玻璃档就**没有图标**（`ICONS[name]` 取不到 ⇒ icon 传 undefined）。
+ *    2026-12-13 用户正是这样发现「数据」那三个（记录 / 日志 / 诊断）没图标的。
+ *    判据：`grep -h "icon: 'mdi-" pages/<分组>/[tab].vue | sort -u` 的每个名字都要在这张表里。
+ *    （⚠️ 别在注释里写通配符 `星号 斜杠` —— 那会提前闭合块注释，编译直接报 "Syntax error"。）
  */
 const ICONS: Record<string, IconSvgElement> = {
   'mdi-white-balance-sunny': Sun02Icon,
@@ -36,6 +52,10 @@ const ICONS: Record<string, IconSvgElement> = {
   'mdi-vector-polyline': EditRoadIcon,
   'mdi-map-marker-radius-outline': MapPinIcon,
   'mdi-vector-curve': MapsEditingIcon,
+  // 数据组（2026-12-13 补）：记录 / 日志 / 诊断
+  'mdi-format-list-bulleted': ListViewIcon,
+  'mdi-text-box-search-outline': FileSearchIcon,
+  'mdi-clipboard-pulse-outline': ClipboardIcon,
 }
 
 export type GlassSubtabItem = {
