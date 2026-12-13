@@ -677,6 +677,12 @@ for (const rel of [...listDir('composables'), ...listDir('src'), ...listDir('ser
    */
   const candidates = [...PAGE_FILES, ...listDir('components')].filter((f) => f.endsWith('.vue'))
   const BTN_RE = /<v-btn\b([^>]*)>([\s\S]{0,120}?)<\/v-btn>/g
+  /**
+   * 🆕 2026-12-13（用户口径"这个右边的开始跑步也改为 sweep 的那种"）：入口改成组件后，
+   * 「开始跑步」由 `<GlassActionButton label="开始跑步" … />` 渲染（玻璃档是上游按钮、非玻璃档内部仍是 `v-btn`）。
+   * 判据不变：**仍然只认真正的按钮**，只是自闭合组件的文案在 `label` 属性里而不是标签之间。
+   */
+  const ACTION_BTN_RE = /<GlassActionButton\b([\s\S]*?)\/>/g
 
   /** 收集所有按钮：{文件, 文案, 属性} */
   const buttons = []
@@ -684,6 +690,11 @@ for (const rel of [...listDir('composables'), ...listDir('src'), ...listDir('ser
     const text = read(file) ?? ''
     for (const m of text.matchAll(BTN_RE)) {
       buttons.push({ file, attrs: m[1] ?? '', label: (m[2] ?? '').replace(/<[^>]*>/g, '').trim() })
+    }
+    for (const m of text.matchAll(ACTION_BTN_RE)) {
+      const attrs = m[1] ?? ''
+      const label = /\blabel="([^"]*)"/.exec(attrs)?.[1] ?? ''
+      buttons.push({ file, attrs, label })
     }
   }
 

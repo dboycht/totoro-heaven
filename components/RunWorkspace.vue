@@ -909,16 +909,23 @@
                 sweep
                 :action="settleAction"
               />
-              <v-btn
+              <!--
+                🆕 2026-12-13（用户口径"这个右边的开始跑步也改为 sweep 的那种"）：
+                与「结算（真实路径）」同一档 —— `GlassActionButton` + `sweep`，波从这颗按钮起、颜色取它自己的绿。
+                `block` 只给非玻璃档的回退 `v-btn`（原来那颗就是撑满一行）。
+                ⚠️ 这一下是同步动作（`doStart` 立刻把状态推到 running），所以按钮马上被「暂停/结束」换掉，
+                  不会闪 success 文案。
+              -->
+              <GlassActionButton
                 v-else-if="run.status === 'idle' || run.status === 'finished'"
-                color="primary"
-                block
-                prepend-icon="mdi-play"
+                label="开始跑步"
+                icon="run"
+                tone="primary"
                 :disabled="!canStart"
-                @click="doStart"
-              >
-                开始跑步
-              </v-btn>
+                sweep
+                block
+                :action="startRunAction"
+              />
               <v-btn v-if="run.status === 'running'" color="warning" block prepend-icon="mdi-pause" @click="pause">暂停</v-btn>
               <v-btn v-if="run.status === 'paused'" color="primary" block prepend-icon="mdi-play" @click="resume">继续</v-btn>
               <v-btn
@@ -2694,6 +2701,13 @@ const regenerateRun = () => {
   })
   showSnackbar('已按当前设置重新生成一条轨迹 —— 结算后请再看一次本地校验', 'info')
 }
+
+/**
+ * 「开始跑步」交给 `GlassActionButton` 的动作入口（2026-12-13）。
+ * 它把返回值当 promise 等 —— `doStart` 是同步的，包一层就够了（状态当场推到 running，
+ * 这颗按钮随即被「暂停/结束」替换，不会闪 success 文案）。
+ */
+const startRunAction = () => doStart()
 
 const speedItems = [
   { value: 1, label: '1× 实时（3.4km 约 21 分钟）' },

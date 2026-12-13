@@ -291,12 +291,31 @@ try {
     const dir = copyBase()
     const file = join(dir, 'components/RunWorkspace.vue')
     const text = readFileSync(file, 'utf8')
-    // ⚠️ 写法会变（现在按钮绑的是 `!canStart`）⇒ 注入按"**最近的那个 `:disabled=`**"就地追加夜间条件，
-    //    不再依赖某个固定表达式，避免每次重构按钮都要改自测（本轮已因此失败过一次）。
-    const injected = text.replace(
-      /(<v-btn\b[^>]*?:disabled=")([^"]*)("[^>]*?>\s*开始跑步)/,
-      (_m, pre, expr, post) => `${pre}${expr} || gateStatus.blockedBy === 'night'${post}`,
-    )
+    /**
+     * ⚠️ 写法会变（绑的表达式一直是 `!canStart`，但**元素本身**会变）⇒ 注入不认标签名：
+     *    逐个「开始跑步」出现处（正文/注释里也有）找到**带 `:disabled=` 的真实按钮标签**
+     *    —— `<v-btn …>开始跑步</v-btn>` 与 `<GlassActionButton label="开始跑步" … />` 两种都认，
+     *    再往该标签的 `:disabled=` 里就地追加夜间条件。
+     *    2026-12-13 入口换成 `GlassActionButton` 时这里曾按第一个 `<v-btn>` 写死 ⇒ 注入落空、自测红。
+     */
+    const injectNightGate = (source) => {
+      const needle = '开始跑步'
+      let from = 0
+      for (;;) {
+        const at = source.indexOf(needle, from)
+        if (at < 0) return source
+        from = at + needle.length
+        const tagStart = source.lastIndexOf('<', at)
+        const tagEnd = source.indexOf('>', at)
+        if (tagStart < 0 || tagEnd <= tagStart) continue
+        const tag = source.slice(tagStart, tagEnd + 1)
+        if (!/^<(?:v-btn|GlassActionButton)\b/.test(tag) || !/:disabled="/.test(tag)) continue
+        const patched = tag.replace(/:disabled="([^"]*)"/, (_m, expr) => `:disabled="${expr} || gateStatus.blockedBy === 'night'"`)
+        if (patched === tag) continue
+        return source.slice(0, tagStart) + patched + source.slice(tagEnd + 1)
+      }
+    }
+    const injected = injectNightGate(text)
     if (injected === text) failures.push('注入 10：RunWorkspace.vue 里找不到「开始跑步」的 disabled 绑定（自测需同步更新）')
     writeFileSync(file, injected, 'utf8')
     const { code, out } = run(dir)

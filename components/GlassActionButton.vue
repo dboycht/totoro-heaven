@@ -12,6 +12,7 @@
     v-if="!islandOn"
     :color="fallback.color"
     :variant="fallback.variant"
+    :block="block"
     :prepend-icon="icon ? MDI[icon] : undefined"
     :loading="fbPending"
     :disabled="disabled"
@@ -39,6 +40,11 @@ const props = withDefaults(
     label: string
     icon?: GlassActionIcon
     size?: 'sm' | 'md' | 'lg'
+    /**
+     * 只影响**非玻璃档**的回退 `v-btn`（撑满一行）。玻璃档由上游按钮自身的尺寸决定，
+     * 在纵向 flex 列里会被父级 `align-items: stretch` 拉满，不需要这个开关。
+     */
+    block?: boolean
     /** 身份（与 GlassButton 同一套口径）：primary/success = 着色玻璃，warning = 清透 + 警示色字 */
     tone?: 'plain' | 'primary' | 'success' | 'warning'
     /** 有实体底（见 GlassButton 的同名 prop / SKILL §3） */
@@ -58,7 +64,7 @@ const props = withDefaults(
      */
     sweep?: boolean
   }>(),
-  { size: 'md', tone: 'plain', surface: false, disabled: false, sweep: false },
+  { size: 'md', tone: 'plain', surface: false, disabled: false, sweep: false, block: false },
 )
 
 const { mode, resolvedTheme } = useAppTheme()
@@ -107,6 +113,16 @@ const buttonColor = computed(() => {
   return p.onSurface
 })
 
+/**
+ * 动作按钮那一下的过场节奏（上游 `sweep` 支持 `tune`，之前没传 ⇒ 用了 kit 默认）。
+ *
+ * ⚠️ 2026-12-13 实测：kit 默认 `gather: 1500` + `snap: 700` ⇒ 点下去约 **1.8 秒**波才起跑。
+ *    `gather` 同时是"动作最短等待"；动作按钮这一档基本都是"点一下就完"的动作（开始跑步 / 结算），
+ *    1500 ms 纯属白等。压到"倾一下"：波在点击后约 0.1–0.2 秒起跑。
+ *    与「确认提交」那一处（`RunWorkspace` 的 `SUBMIT_SWEEP_TUNE`）同源，数字一致。
+ */
+const SWEEP_TUNE = { gather: 80, snap: 120, letGo: 200, run: 1500 } as const
+
 const islandProps = computed(() => ({
   label: props.label,
   icon: props.icon,
@@ -119,7 +135,9 @@ const islandProps = computed(() => ({
   errorLabel: props.errorLabel,
   resetAfter: props.resetAfter,
   action: () => props.action?.(),
-  sweep: props.sweep ? { from: 'center' as const, colors: sweepShades(buttonColor.value) } : false,
+  sweep: props.sweep
+    ? { from: 'center' as const, colors: sweepShades(buttonColor.value), tune: SWEEP_TUNE }
+    : false,
 }))
 
 function attach() {
