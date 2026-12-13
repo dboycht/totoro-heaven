@@ -126,12 +126,19 @@ const keyPoints = computed(() => [
 .pace-chart {
   margin-top: 4px;
 }
+/*
+ * ⚠️ 这套线条/刻度的颜色**必须跟主题走**，不能写死白色（2026-12-13 用户问"为什么没有坐标轴"）：
+ *   原来全是 `rgba(255, 255, 255, …)` —— 深色皮肤下正常，浅色与液态玻璃浅色下就是白字画在白底上，
+ *   坐标轴、网格、平均虚线、计划点线全都"看不见"（DOM 里其实一直都在，只是颜色等于背景）。
+ *   现在统一用 `currentColor` + `*-opacity`：文字色由 light/dark 主题给（玻璃也遵守这条），
+ *   所以两档都不用各写一份。SVG 的边框/底色用中性灰（两档都成立）。
+ */
 .pace-svg {
   width: 100%;
   height: auto;
   display: block;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(128, 128, 128, 0.05);
+  border: 1px solid rgba(128, 128, 128, 0.28);
   border-radius: 6px;
 }
 .pace-band {
@@ -139,17 +146,20 @@ const keyPoints = computed(() => [
   stroke: none;
 }
 .pace-grid {
-  stroke: rgba(255, 255, 255, 0.08);
+  stroke: currentColor;
+  stroke-opacity: 0.12;
   stroke-width: 1;
 }
 .pace-mean {
-  stroke: rgba(255, 255, 255, 0.35);
+  stroke: currentColor;
+  stroke-opacity: 0.38;
   stroke-width: 1;
   stroke-dasharray: 4 4;
 }
 .pace-plan {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.28);
+  stroke: currentColor;
+  stroke-opacity: 0.32;
   stroke-width: 1;
   stroke-dasharray: 2 3;
 }
@@ -161,7 +171,8 @@ const keyPoints = computed(() => [
   stroke-linecap: round;
 }
 .pace-axis-text {
-  fill: rgba(255, 255, 255, 0.55);
+  fill: currentColor;
+  fill-opacity: 0.6;
   font-size: 10px;
 }
 </style>
