@@ -1,7 +1,7 @@
 /**
  * 子页标签条的玻璃岛（React 侧，2026-12-12）
  *
- * 用途：把「跑步」「我的场地」两组子页标签（原 Vuetify `v-tabs`）在**玻璃档**换成上游 `GlassTabs`，
+ * 用途：把「跑步」「我的场地」两组子页标签（原 Vuetify `v-tabs`）在**玻璃档**换成玻璃标签栏，
  * 与顶栏那颗玻璃标签栏同一套控件、同一套观感（整条一块玻璃 + 一枚滑动的透镜）。
  *
  * 边界（与 `components/glass-nav/nav.tsx` 同口径）：
@@ -9,14 +9,15 @@
  *   ② 不写任何"像玻璃"的样式（外观全部来自上游组件与引擎）。
  *   ③ 图标是**内联 SVG**（Hugeicons），不是 MDI 字体：透镜扫过时要把背后的 DOM 拍成快照，
  *      而 MDI 的字形在 `::before` 里 —— 伪元素进不了快照，图标会在动画里消失（见下面 `ICONS` 的注释）。
- *   ④ 选中交回 Vue（`onNavigate`）：上游渲染的是按钮而非链接，路由跳转由壳层执行。
+ *   ④ 选中交回 Vue（`onNavigate`）做路由跳转；入口本身是**真 `<a href>`**
+ *      （走 `components/glass-tabs/links.tsx`）⇒ 中键新开、右键复制链接、悬停看 URL 可用。
  */
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import { EditRoadIcon, MapPinIcon, MapsEditingIcon, Route01Icon, RunningShoesIcon, Sun02Icon } from '@hugeicons/core-free-icons'
 import { createElement } from 'react'
 import type { Root } from 'react-dom/client'
 import { mountGlass } from '../../glass/mount'
-import { GlassTabs } from '../../glass/liquid-glass'
+import { GlassTabsLinks } from '../glass-tabs/links'
 
 /**
  * 子页图标：**必须是真 SVG（Hugeicons），不能用 MDI 字体类**。
@@ -40,6 +41,8 @@ const ICONS: Record<string, IconSvgElement> = {
 export type GlassSubtabItem = {
   /** 子页 key（= 路由段），如 `sunrun` */
   value: string
+  /** 这个子页的地址（`<a href>` 的值），如 `/runs/ytu` */
+  href: string
   label: string
   /** MDI 类名，如 `mdi-run`（Vue 侧原样传来） */
   icon?: string
@@ -57,13 +60,14 @@ export type GlassSubtabRowProps = {
 /** 一条玻璃标签栏；选中项由上游的滑动透镜标出 */
 export function GlassSubtabRow({ items, active, ariaLabel, onNavigate }: GlassSubtabRowProps) {
   return (
-    <GlassTabs
+    <GlassTabsLinks
       aria-label={ariaLabel}
       size="md"
       value={active || null}
       onValueChange={onNavigate}
       options={items.map((item) => ({
         value: item.value,
+        href: item.href,
         label: item.label,
         icon: item.icon && ICONS[item.icon] ? <HugeiconsIcon icon={ICONS[item.icon]!} /> : undefined,
       }))}

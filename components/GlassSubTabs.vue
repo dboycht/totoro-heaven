@@ -58,7 +58,9 @@ let root: ReturnType<typeof mountSubtabRow> | null = null
 /** 当前 props 的岛参数（挂岛与重画共用同一份，避免两处写法漂移） */
 function islandProps() {
   return {
-    items: props.items.map((t): GlassSubtabItem => ({ value: t.key, label: t.label, icon: t.icon })),
+    items: props.items.map(
+      (t): GlassSubtabItem => ({ value: t.key, href: `${props.base}/${t.key}`, label: t.label, icon: t.icon }),
+    ),
     active: props.active,
     ariaLabel: props.ariaLabel ?? '子页',
     onNavigate: (value: string) => emit('go', value),

@@ -14,8 +14,9 @@
  *   ① 这个文件**只转述**：点哪个、亮哪个、写什么字都由 Vue 通过 props 传进来；
  *      岛里不读路由、不读主题、不碰用户数据。
  *   ② React 只画面，这里不写任何"像玻璃"的样式（外观全部来自上游组件与引擎）。
- *   ③ 导航用回调交回 Vue（`onNavigate`）—— 上游 Button 渲染的是 `<button>` 而非 `<a>`，
- *      因此**中键新开标签页 / 右键复制链接**不再可用，这是用玻璃按钮的代价。
+ *   ③ 导航用回调交回 Vue（`onNavigate`）做路由跳转；但**入口本身是真 `<a href>`**
+ *      （走 `components/glass-tabs/links.tsx`，上游 `GlassTabs` 没有 `asChild`/`render` 透传，
+ *      只能在我们这层组合）⇒ 中键新开、右键复制链接、悬停看 URL 都回来了（HANDOVER 待办 24）。
  */
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import {
@@ -30,7 +31,7 @@ import {
 import { createElement } from 'react'
 import type { Root } from 'react-dom/client'
 import { mountGlass } from '../../glass/mount'
-import { GlassTabs } from '../../glass/liquid-glass'
+import { GlassTabsLinks } from '../glass-tabs/links'
 
 /** 图标只按"含义"取名；具体用哪一枚 Hugeicons 由这里一处决定（Vue 侧不关心图标库） */
 export type GlassNavIcon = 'home' | 'run' | 'morning' | 'field' | 'data' | 'version' | 'credits'
@@ -62,13 +63,14 @@ export type GlassNavRowProps = {
 /** 一条玻璃标签栏；选中项由上游的滑动透镜标出（透镜颜色取 `highlightClassName` 的底色） */
 export function GlassNavRow({ items, active, onNavigate }: GlassNavRowProps) {
   return (
-    <GlassTabs
+    <GlassTabsLinks
       aria-label="主导航"
       size="md"
       value={active || null}
       onValueChange={onNavigate}
       options={items.map((item) => ({
         value: item.to,
+        href: item.to,
         label: item.label,
         icon: <HugeiconsIcon icon={ICONS[item.icon]} />,
       }))}

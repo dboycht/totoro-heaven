@@ -103,8 +103,9 @@ const router = useRouter()
 
 /**
  * 🆕 2026-12-12（用户口径：这两处子页标签换成玻璃 `Tabs`）：玻璃档的标签条是上游控件，
- * 渲染的是按钮而不是链接 ⇒ 点击由它回报 key，这里统一转成路由跳转。
- * 非玻璃档仍是 `v-tabs` + `:to`，链接语义（中键新开 / 右键复制）不变。
+ * 点击由它回报 key，这里统一转成路由跳转。
+ * 🆕 2026-12-13（待办 24）：玻璃档的入口也已是**真 `<a href>`**（`components/glass-tabs/links.tsx`），
+ * 中键新开 / 右键复制链接 / 悬停看 URL 与非玻璃档完全一致；左键仍走这里，所以是 SPA 跳转、不整页刷新。
  */
 function goTab(key: string): void {
   void router.push(`${props.group.base}/${key}`)
