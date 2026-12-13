@@ -78,7 +78,11 @@ const waitForNoOverlay = (tries = 0) => {
   open.value = true
 }
 
+/** 「确认选过」的记号：`confirm()` 关窗前先置真，watcher 据此区分"选过了"与"Esc 关掉" */
+let confirmed = false
+
 const confirm = () => {
+  confirmed = true
   setActive(pickModel.value)
   open.value = false
 }
@@ -88,6 +92,20 @@ const later = () => {
   note.value = '以后可在工作台「设备画像」卡片里随时改。'
 }
 
+/**
+ * 玻璃档的 Esc / 点遮罩也会把 `open` 置 false，而**不是**走 `later()`。
+ * 统一在这里兜：只要不是"确认选过"（`confirm()`）关掉的，都按「稍后再说」记账。
+ * 判据：Esc 关掉后 `note` 是"以后可随时改"、`staged` 未被提交（`hasChosen` 仍 false）。
+ */
+watch(open, (isOpen) => {
+  if (isOpen) return
+  if (confirmed) {
+    confirmed = false
+    return
+  }
+  if (!note.value) note.value = '以后可在工作台「设备画像」卡片里随时改。'
+})
+
 onMounted(() => {
   if (hasChosen.value) return
   window.setTimeout(() => waitForNoOverlay(), 400)
@@ -95,13 +113,28 @@ onMounted(() => {
 </script>
 
 <template>
-  <v-dialog v-model="open" max-width="560" persistent>
-    <v-card>
+  <!--
+    玻璃档走上游 `GlassDialog`（2026-12-13，台账 #11 最后三处之一）；浅色/深色仍原样 `v-dialog`。
+    ⚠️ 非玻璃档原来是 `persistent`（不许 Esc/点遮罩关）；上游面板没有这个口子 ⇒ 玻璃档里
+       Esc/点遮罩等同于「稍后再说」（`later()`），语义一致：都不算选过。
+  -->
+  <GlassDialog
+    v-model="open"
+    title="先选一台设备（上报口径）"
+    :max-width="560"
+    persistent
+    primary-label="就用这台"
+    secondary-label="稍后再说"
+    :on-primary="confirm"
+    :on-secondary="later"
+  >
+    <template #title>
       <v-card-title class="d-flex align-center ga-2 pt-4">
         <v-icon color="primary">mdi-cellphone-link</v-icon>
         先选一台设备（上报口径）
       </v-card-title>
-      <v-card-text>
+    </template>
+    <v-card-text>
         <p class="text-body-2 mb-3">
           上游会从三处看"这是一台什么手机"：<b>User-Agent</b>、报文体 <code>phoneInfo</code>、报文体 <code>version</code>。
           选一台之后这三处就固定下来；不选也能用，但会一直用默认的 Android 小米 14。
@@ -133,12 +166,13 @@ onMounted(() => {
           </div>
         </v-alert>
         <div v-if="note" class="text-caption text-medium-emphasis mt-2">{{ note }}</div>
-      </v-card-text>
+    </v-card-text>
+    <template #actions>
       <v-card-actions class="px-4 pb-4">
         <v-btn variant="text" @click="later">稍后再说</v-btn>
         <v-spacer />
         <v-btn color="primary" variant="flat" @click="confirm">就用这台</v-btn>
       </v-card-actions>
-    </v-card>
-  </v-dialog>
+    </template>
+  </GlassDialog>
 </template>

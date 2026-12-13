@@ -18,7 +18,7 @@
     </Teleport>
   </template>
 
-  <v-dialog v-else v-model="model" :max-width="maxWidth" :scrollable="scrollable">
+  <v-dialog v-else v-model="model" :max-width="maxWidth" :scrollable="scrollable" :persistent="persistent">
     <v-card>
       <slot name="title" />
       <slot />
@@ -42,6 +42,8 @@ const props = withDefaults(
     description?: string
     /** 主按钮文案（关闭类动作用它；上游画成实心蓝） */
     primaryLabel?: string
+    /** 主按钮是否禁用（如"正在提交"期间） */
+    primaryDisabled?: boolean
     /** 次按钮文案（可选，如「看完整版本说明」） */
     secondaryLabel?: string
     onPrimary?: () => void
@@ -49,6 +51,16 @@ const props = withDefaults(
     /** 只影响非玻璃档的 `v-dialog`；玻璃档的宽度由上游定（28rem） */
     maxWidth?: number | string
     scrollable?: boolean
+    /**
+     * 只影响非玻璃档的 `v-dialog`（点遮罩/Esc 不关）。玻璃档上游没有这个口子 ——
+     * 需要"关掉就等于选了稍后"的语义时，由调用方在 `open` 变 false 时自己兜（见 `DeviceProfilePrompt`）。
+     */
+    persistent?: boolean
+    /**
+     * 玻璃档额外类名，用来放宽上游固定的 28rem（见 `assets/css/glass.css` 的 `glass-dialog-pane--wide`）。
+     * 非玻璃档不看这个。
+     */
+    paneClass?: string
   }>(),
   { primaryLabel: '关闭', maxWidth: 480, scrollable: false },
 )
@@ -77,6 +89,7 @@ function islandProps(): GlassDialogIslandProps {
     title: props.title,
     description: props.description,
     primaryLabel: props.primaryLabel,
+    primaryDisabled: props.primaryDisabled,
     secondaryLabel: props.secondaryLabel,
     onOpenChange: (open: boolean) => {
       model.value = open
@@ -84,6 +97,7 @@ function islandProps(): GlassDialogIslandProps {
     onPrimary: props.onPrimary,
     onSecondary: props.onSecondary,
     onContentHost,
+    paneClass: props.paneClass,
   }
 }
 

@@ -45,6 +45,23 @@ const activeId = ref<string>(DEFAULT_DEVICE_PROFILE_ID)
  */
 const chosen = ref(false)
 
+/**
+ * 把选择写到"三处"（契约层模块状态 + localStorage）。
+ *
+ * ⚠️ 2026-12-13 修：这个动作以前**只挂在 `watch(activeId)` 上** ⇒ 用户选的正是当前值那台时
+ *    （首次提示里最常见：默认就是 Android 小米 14）`activeId` 没变化、watcher 不触发
+ *    ⇒ localStorage 里什么都没写 ⇒ 下次进工作台又弹「先选一台设备」，看起来像没记住。
+ *    现在 `setActive()` 里也显式落一次，谁也不依赖"值必须变"。
+ */
+function persistActiveId(id: string): void {
+  setActiveDeviceProfileId(id)
+  try {
+    localStorage.setItem(DEVICE_PROFILE_STORAGE_KEY, id)
+  } catch {
+    // 隐私模式：选择只在本次会话生效（不打扰用户）
+  }
+}
+
 /** 是否已装过 `watch`（幂等；多个组件调用只装一次） */
 let watched = false
 
@@ -71,14 +88,7 @@ export function useDeviceProfile() {
     chosen.value = isKnownDeviceProfileId(stored)
     activeId.value = resolveDeviceProfile(stored).id
     setActiveDeviceProfileId(activeId.value)
-    watch(activeId, (id) => {
-      setActiveDeviceProfileId(id)
-      try {
-        localStorage.setItem(DEVICE_PROFILE_STORAGE_KEY, id)
-      } catch {
-        // 隐私模式：选择只在本次会话生效（不打扰用户）
-      }
-    })
+    watch(activeId, persistActiveId)
   }
 
   /** 当前画像（id 非法/未设 ⇒ 默认画像） */
@@ -88,6 +98,8 @@ export function useDeviceProfile() {
   const setActive = (id: string): void => {
     activeId.value = resolveDeviceProfile(id).id
     chosen.value = true
+    /** 选中的就是当前值也要落盘（此时上面的赋值不会触发 watcher） */
+    persistActiveId(activeId.value)
   }
 
   /** 下拉项（`平台 · 展示名`）—— 卡片与"首次提示"共用，避免两处各拼一份 */

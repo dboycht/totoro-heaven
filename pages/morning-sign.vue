@@ -222,10 +222,25 @@
     </GlassCardPanel>
 
     <!-- 显式确认：提交是"替你在服务端记一次到场"，必须由本人点 -->
-    <v-dialog v-model="confirmOpen" max-width="520">
-      <v-card>
+    <!--
+      玻璃档走上游 `GlassDialog`（2026-12-13，台账 #11 最后三处之一）；浅色/深色仍原样 `v-dialog`。
+      ⚠️ 这是"会写服务端"的确认框：提交中主按钮必须禁用（`primary-disabled`），且上游那颗 Close
+         自带"关窗 + 还原焦点"，点一次就只发一次（与 `doSubmit` 的幂等口径一致）。
+    -->
+    <GlassDialog
+      v-model="confirmOpen"
+      title="确认提交签到？"
+      :max-width="520"
+      primary-label="确认提交"
+      secondary-label="取消"
+      :primary-disabled="submitting"
+      :on-primary="doSubmit"
+      :on-secondary="() => (confirmOpen = false)"
+    >
+      <template #title>
         <v-card-title class="text-subtitle-1">确认提交签到？</v-card-title>
-        <v-card-text class="text-body-2">
+      </template>
+      <v-card-text class="text-body-2">
           <div>账号：<b>{{ accountLabel }}</b></div>
           <div>点位：<b>{{ selectedPointLabel }}</b></div>
           <div>提交时间：<b>{{ previewSignDate }}</b>（真实时间，不做伪造）</div>
@@ -234,7 +249,8 @@
             服务端对"是否本人到场"的判定完全依赖客户端，所以它会照收 —— 这由你决定。
           </div>
           <div class="text-caption mt-1 text-medium-emphasis">只会发送一次，失败不会自动重发。</div>
-        </v-card-text>
+      </v-card-text>
+      <template #actions>
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" @click="confirmOpen = false">取消</v-btn>
@@ -244,8 +260,8 @@
             确认提交
           </v-btn>
         </v-card-actions>
-      </v-card>
-    </v-dialog>
+      </template>
+    </GlassDialog>
   </div>
 </template>
 

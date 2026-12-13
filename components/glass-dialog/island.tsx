@@ -34,6 +34,8 @@ export type GlassDialogIslandProps = {
   description?: string
   /** 主按钮文案（关闭类的动作用它，上游画成实心蓝） */
   primaryLabel: string
+  /** 主按钮是否禁用（例如"正在提交"期间不许再点） */
+  primaryDisabled?: boolean
   /** 次按钮文案（可选，例如「看完整版本说明」） */
   secondaryLabel?: string
   onOpenChange: (open: boolean) => void
@@ -41,6 +43,12 @@ export type GlassDialogIslandProps = {
   onSecondary?: () => void
   /** 把内容挂载点交回 Vue（Teleport 的目标）；卸载时为 null */
   onContentHost: (el: HTMLElement | null) => void
+  /**
+   * 面板额外的类名（默认空）。用来放宽上游固定的 28rem 宽度 ——
+   * 例：真实路径调试那种"地图 + 表格"的大面板要 `glass-dialog-pane--wide`（规则在 `assets/css/glass.css`）。
+   * ⚠️ 不要在这里传 Tailwind 的任意值类：岛目录不在 `tailwind.config.cjs` 的 content 扫描范围里，新类不会被生成（见 `ERROR.md` E133）。
+   */
+  paneClass?: string
 }
 
 export function GlassDialogIsland({
@@ -48,21 +56,23 @@ export function GlassDialogIsland({
   title,
   description,
   primaryLabel,
+  primaryDisabled,
   secondaryLabel,
   onOpenChange,
   onPrimary,
   onSecondary,
   onContentHost,
+  paneClass,
 }: GlassDialogIslandProps) {
   return (
     <GlassDialog open={open} onOpenChange={onOpenChange}>
-      <GlassDialogContent>
+      <GlassDialogContent className={paneClass}>
         <GlassDialogTitle>{title}</GlassDialogTitle>
         {description ? <GlassDialogDescription>{description}</GlassDialogDescription> : null}
         <div ref={onContentHost} className="min-h-0 overflow-y-auto" />
         <GlassDialogFooter>
           {secondaryLabel ? <GlassDialogClose onClick={onSecondary}>{secondaryLabel}</GlassDialogClose> : null}
-          <GlassDialogClose variant="solid" onClick={onPrimary}>
+          <GlassDialogClose variant="solid" disabled={primaryDisabled} onClick={onPrimary}>
             {primaryLabel}
           </GlassDialogClose>
         </GlassDialogFooter>

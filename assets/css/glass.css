@@ -191,3 +191,14 @@ html.glass {
   font-weight: 500;
   cursor: default;
 }
+
+/*
+ * 玻璃对话框的"宽档"（2026-12-13，`GlassDialog.vue` 的 `pane-class`）。
+ *
+ * 上游面板宽度是写死的（`glass-dialog.tsx` 的 `WIDTH.dialog = min(28rem, 100%-2rem)`），
+ * 真实路径调试那种「地图 + 表格」放不下 ⇒ 由我们这一层放宽。
+ * `!important` 是必要的：上游那条是 Tailwind 的任意值类，和本文件的加载顺序不保证。
+ */
+html.glass .glass-dialog-pane--wide {
+  width: min(60rem, calc(100% - 2rem)) !important;
+}

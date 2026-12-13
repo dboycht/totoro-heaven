@@ -7,15 +7,30 @@
       `RealPathTraceCompare`（滚轮缩放 / 拖动平移，与「轨迹预览」同一套口径）。
     · 自检判据来自纯函数 `realPathPlanChecks` / `realPathDiffMetrics`（与单测同源），不靠肉眼。
   -->
-  <v-dialog :model-value="modelValue" max-width="960" scrollable @update:model-value="(v) => emit('update:modelValue', v)">
-    <v-card>
+  <!--
+    玻璃档走上游 `GlassDialog`（2026-12-13，台账 #11 最后三处之一）；浅色/深色仍原样 `v-dialog`。
+    ⚠️ 这块是"地图 + 表格"的大面板（960px），上游面板固定 28rem 放不下 ⇒ 用 `pane-class`
+       放宽到 60rem（规则在 `assets/css/glass.css` 的 `glass-dialog-pane--wide`）。
+  -->
+  <GlassDialog
+    :model-value="modelValue"
+    title="截断 / 重采样自检"
+    :max-width="960"
+    scrollable
+    pane-class="glass-dialog-pane--wide"
+    primary-label="关闭"
+    :on-primary="() => emit('update:modelValue', false)"
+    @update:model-value="(v: boolean) => emit('update:modelValue', v)"
+  >
+    <template #title>
       <v-card-title class="d-flex align-center ga-2 pt-4">
         <v-icon color="primary">mdi-bug-outline</v-icon>
         <span>截断 / 重采样自检</span>
         <v-spacer />
         <v-chip size="x-small" variant="tonal">{{ entryName || '真实路径' }}</v-chip>
       </v-card-title>
-      <v-card-text>
+    </template>
+    <v-card-text>
         <div v-if="!plan" class="text-body-2 text-medium-emphasis">没有可看的计划（先选一条真实路径预设）。</div>
         <template v-else>
           <!-- 数字速览 -->
@@ -81,13 +96,14 @@
             <div>终点（原始 / 最终）：{{ coordText(rawPoints[rawPoints.length - 1]) }} ／ {{ coordText(plan.points[plan.points.length - 1]) }}</div>
           </div>
         </template>
-      </v-card-text>
+    </v-card-text>
+    <template #actions>
       <v-card-actions class="px-4 pb-4">
         <v-spacer />
         <v-btn color="primary" variant="flat" @click="emit('update:modelValue', false)">关闭</v-btn>
       </v-card-actions>
-    </v-card>
-  </v-dialog>
+    </template>
+  </GlassDialog>
 </template>
 
 <script setup lang="ts">
