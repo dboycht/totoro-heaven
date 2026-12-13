@@ -369,7 +369,9 @@ onMounted(() => {
 }
 .log-time {
   font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.5);
+  /* 跟主题走：写死白色在浅色/玻璃浅色档的卡片上读不出来（同 `ERROR.md` E138） */
+  color: currentColor;
+  opacity: 0.55;
   flex: 0 0 auto;
 }
 .log-cat {
@@ -387,7 +389,8 @@ onMounted(() => {
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
-  background: rgba(255, 255, 255, 0.03);
+  /* 中性灰：深色档是"略亮一点的块"，浅色档是"略暗一点的块"，两档都不消失 */
+  background: rgba(128, 128, 128, 0.1);
   border-radius: 6px;
   padding: 8px;
 }

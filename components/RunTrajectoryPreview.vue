@@ -677,7 +677,8 @@ watch(
   align-items: center;
   gap: 4px;
   background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  /* 中性灰描边：写死白色在浅色/玻璃浅色档的卡片上等于没有边框（同 `ERROR.md` E138） */
+  border: 1px solid rgba(128, 128, 128, 0.45);
   border-radius: 999px;
   padding: 1px 8px;
   color: inherit;
@@ -686,7 +687,7 @@ watch(
   cursor: pointer;
 }
 .lap-chip:hover {
-  border-color: rgba(255, 255, 255, 0.4);
+  border-color: rgba(128, 128, 128, 0.75);
 }
 .lap-chip--off {
   opacity: 0.42;
