@@ -116,11 +116,9 @@
       </v-alert>
 
       <!-- ④ 坐标开关（随窗口一起保存在服务端；记录中也能改，改完立刻同步到服务端窗口） -->
-      <v-switch
+      <!-- 玻璃档交给上游开关（2026-12-13 收尾）；浅色/深色仍是原来的 `v-switch`，观感不变 -->
+      <GlassSwitch
         v-model="includeGeometry"
-        color="primary"
-        density="compact"
-        hide-details
         :disabled="exporting"
         label="包含跑道/任务坐标（关掉后包内不含经纬度，只保留点数）"
       />

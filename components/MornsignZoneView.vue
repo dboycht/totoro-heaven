@@ -96,13 +96,11 @@
                   </svg>
 
                   <div style="min-width: 240px; flex: 1">
-                    <v-switch
+                    <!-- 玻璃档交给上游开关（2026-12-13 收尾）；浅色/深色仍是原来的 `v-switch`，观感不变 -->
+                    <GlassSwitch
                       :model-value="!draftOf(pt.pointId).disabled"
-                      density="compact"
-                      hide-details
-                      color="primary"
                       label="启用区域策略"
-                      @update:model-value="(v: unknown) => patch(pt.pointId, { disabled: !v })"
+                      @update:model-value="(v: boolean) => patch(pt.pointId, { disabled: !v })"
                     />
                     <div class="text-caption text-medium-emphasis mb-1">
                       关掉 ⇒ 提交时直接用服务端下发的点位坐标（不做任何偏移）。

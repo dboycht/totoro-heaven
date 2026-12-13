@@ -45,7 +45,8 @@
             style="max-width: 190px"
           />
           <v-text-field v-model="keyword" label="搜索内容" density="compact" hide-details clearable style="max-width: 240px" />
-          <v-switch v-model="newestFirst" label="最新在前" density="compact" hide-details color="primary" />
+          <!-- 玻璃档交给上游开关（2026-12-13 收尾）；浅色/深色仍是原来的 `v-switch`，观感不变 -->
+          <GlassSwitch v-model="newestFirst" label="最新在前" />
         </div>
 
         <div v-if="!filtered.length" class="text-body-2 text-medium-emphasis">
