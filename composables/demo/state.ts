@@ -295,6 +295,11 @@ export interface DemoStateHooks {
   seedDemoData: () => void
   /** 摘掉演示预设（退出演示 / 清空本机数据时调用） */
   clearDemoPresets: () => void
+  /**
+   * 🆕 2026-12-13：摘掉**演示记录**（`submitState === 'demo'` 的那些），真实记录一条不动。
+   * 退出演示时用；和 `resetRecords`（一键清空）不是一回事。
+   */
+  dropDemoRecords: () => void
 }
 
 /**
@@ -391,6 +396,23 @@ export function useDemoState(hooks: DemoStateHooks) {
     demoMode.value = false
     writeDemoModeFlag(false)
     hooks.clearDemoPresets()
+  }
+
+  /**
+   * **退出演示（用户主动）**：比 `disableDemo()` 多清三样 —— 演示任务 / 线路 / 演示记录。
+   *
+   * 为什么需要它（2026-12-13 用户踩到）：演示态此前**没有干净的退出方式**，
+   * 只能靠"读取真实数据"（要网络）或「清空本机数据」（会把真实数据也清掉）。
+   * 判据：调用后 `demoMode=false`、`task=null`、`lines=[]`、`records` 里无 `submitState==='demo'`，
+   * 且真实预设 / 真实记录 / token 一个不动。
+   */
+  const exitDemo = () => {
+    disableDemo()
+    hooks.stopRunTimer()
+    task.value = null
+    lines.value = []
+    run.value = createRunState()
+    hooks.dropDemoRecords()
   }
 
   /**
@@ -641,6 +663,7 @@ export function useDemoState(hooks: DemoStateHooks) {
     setPaceMemory,
     enableDemo,
     disableDemo,
+    exitDemo,
     clearLocalData,
     setTask,
     setLines,

@@ -63,9 +63,20 @@ export function useMpDemo() {
     stopRunTimer: () => runner.stopTimer(),
     seedDemoData: () => {
       lib.seedDemoPresets(demoPresetDrafts())
-      records.mutateRecords(() => DEMO_RECORDS_SEED.map((r) => ({ ...r })))
+      /**
+       * ⚠️ 2026-12-13（用户踩到"我导入的路径全没了"）：这里**只替换演示记录**，不整锅端。
+       *    原来写的是 `mutateRecords(() => DEMO_RECORDS_SEED...)` —— 会把**真实记录一起冲掉**并落盘；
+       *    一旦演示态被恢复（刷新/重开），真实记录就没了。判据：载入演示后
+       *    `records` 里 `submitState!=='demo'` 的条目一条不少、内容逐字不变。
+       */
+      records.mutateRecords((list) => [
+        ...list.filter((r) => String(r.submitState ?? '') !== 'demo'),
+        ...DEMO_RECORDS_SEED.map((r) => ({ ...r })),
+      ])
     },
     clearDemoPresets: () => lib.clearDemoPresets(),
+    /** 🆕 2026-12-13：退出演示时只摘演示记录（真实记录不动） */
+    dropDemoRecords: () => records.removeDemoRecords(),
   })
   const records = useDemoRecords(state.demoMode)
   const runner = useDemoRunner(state, records)
@@ -147,6 +158,8 @@ export function useMpDemo() {
     logout: state.logout,
     enableDemo: state.enableDemo,
     disableDemo: state.disableDemo,
+    /** 🆕 2026-12-13：用户主动退出演示（清演示任务/线路/记录/预设，真实数据一条不动） */
+    exitDemo: state.exitDemo,
     clearLocalData: state.clearLocalData,
     setTask: state.setTask,
     setLines: state.setLines,

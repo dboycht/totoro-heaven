@@ -52,6 +52,23 @@ export function useDemoRecords(demoMode: Ref<boolean>) {
   }
 
   /**
+   * 🆕 2026-12-13（用户口径：演示态要有干净的退出方式）：**只摘掉演示记录**。
+   *
+   * 为什么不是 `resetRecords()`：那是一键清空，会把**真实**记录也删掉；
+   * 而演示记录有明确标记（`submitState === 'demo'`，与 `DEMO_RECORDS_SEED` 同源）。
+   * 退出演示时只该走这一条 —— 判据：操作后 `records` 里不再有 `submitState === 'demo'`，
+   * 真实记录条数与内容一字不变。
+   */
+  const removeDemoRecords = () => {
+    const before = records.value.length
+    const kept = records.value.filter((r) => String(r.submitState ?? '') !== 'demo')
+    if (kept.length === before) return 0
+    records.value = kept
+    persistRecords()
+    return before - kept.length
+  }
+
+  /**
    * 🆕 2026-10-07（用户要求）：**按纯函数改写本机记录并落盘**。
    *
    * 为什么要有这个口子：本机记录的三态（`local` 仅本地结算 / `submitted` 已真实提交 / `demo` 演示）
@@ -90,6 +107,8 @@ export function useDemoRecords(demoMode: Ref<boolean>) {
     records,
     persistRecords,
     resetRecords,
+    /** 🆕 2026-12-13：退出演示时只摘演示记录（真实记录不动） */
+    removeDemoRecords,
     /** 🆕 2026-10-07：真实提交后按纯函数改写记录并落盘（认领 / 写回场次号 / 判定 / 轨迹状态） */
     mutateRecords,
     stats,

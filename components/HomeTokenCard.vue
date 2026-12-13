@@ -52,11 +52,18 @@
       </div>
       <div class="d-flex align-center flex-wrap ga-2 mb-3">
         <GlassButton label="载入演示数据（试界面）" icon="demo" surface @click="emit('enable-demo')" />
+        <!--
+          🆕 2026-12-13（用户口径：演示态要有干净的退出方式）：只在演示态出现。
+          它只摘演示任务 / 线路 / 记录 / 预设，绝不动真实 token、真实预设与真实记录
+          （判据见 `composables/demo/state.ts` 的 `exitDemo()`）。
+        -->
+        <GlassButton v-if="demoMode" label="退出演示" icon="logout" surface @click="emit('exit-demo')" />
         <GlassButton label="清空本机数据" icon="clear-all" tone="warning" surface @click="emit('clear-all')" />
       </div>
       <!-- 🆕 2026-12-13（用户口径"我得看啊"）：把"演示态会记住"这件事写出来，否则验收时刷新后以为丢了 -->
       <div class="text-caption text-medium-emphasis mb-3">
-        演示态会记住：刷新、关掉重开都还在（顶栏常驻一枚「演示数据」chip）；点「清空本机数据」或读取真实账号即退出。
+        演示态会记住：刷新、关掉重开都还在（顶栏常驻一枚「演示数据」chip）；点「退出演示」或读取真实账号即退出
+        （「退出演示」只摘演示数据，真实预设/记录/token 一个不动）。
       </div>
       <v-alert v-if="isMac" type="info" variant="tonal" density="compact" class="mt-2">
         Mac 版暂不支持「一键获取 token」（扫描器只支持 Windows 微信客户端）——
@@ -186,6 +193,8 @@ import type { MpSunrunTask } from '~/src/mp/types'
 const props = defineProps<{
   manualToken: string
   isLoggedIn: boolean
+  /** 当前是否演示态（决定「退出演示」那颗按钮出不出来） */
+  demoMode: boolean
   realStatus: 'idle' | 'loading' | 'ready' | 'error'
   realError: string
   isRealSession: boolean
@@ -211,6 +220,7 @@ const emit = defineEmits<{
   'update:manualToken': [value: string]
   'load-real': []
   'enable-demo': []
+  'exit-demo': []
   logout: []
   'clear-all': []
   'restore-cached': []

@@ -58,6 +58,7 @@
           <HomeTokenCard
             v-model:manual-token="manualToken"
             :is-logged-in="isLoggedIn"
+            :demo-mode="demoMode"
             :real-status="realStatus"
             :real-error="realError"
             :is-real-session="isRealSession"
@@ -71,6 +72,7 @@
             :token-scan-action="doTokenScan"
             @load-real="doLoadReal"
             @enable-demo="doEnableDemo"
+            @exit-demo="doExitDemo"
             @logout="doLogout"
             @clear-all="confirmClearOpen = true"
             @restore-cached="doRestoreCached"
@@ -249,7 +251,7 @@ import { logError, logInfo, logWarn } from '~/composables/useEventLog'
 import { newEventId, reportDiagEvent } from '~/composables/useDiagEventReporter'
 import { DEMO_SESSION } from '~/src/mp/demo'
 
-const { isLoggedIn, task, session, demoMode, enableDemo } = useMpDemo()
+const { isLoggedIn, task, session, demoMode, enableDemo, exitDemo } = useMpDemo()
 const {
   profileMasked: realProfileMasked,
   task: realTask,
@@ -384,6 +386,16 @@ onMounted(() => {
 const doEnableDemo = () => {
   enableDemo()
   showSnackbar('已载入演示数据（假数据，不发请求）。读取真实数据时会自动退出演示。', 'info')
+}
+
+/**
+ * 🆕 2026-12-13（用户口径：演示态要有干净的退出方式）：
+ * 只摘演示任务 / 线路 / 记录 / 预设，**真实 token、真实预设与真实记录一个不动**
+ * （判据见 `composables/demo/state.ts` 的 `exitDemo()`）。
+ */
+const doExitDemo = () => {
+  exitDemo()
+  showSnackbar('已退出演示：演示任务、线路、记录与预设都摘掉了；你的真实数据没有被改动。', 'info')
 }
 
 /** 真实链路：用 token 建会话 → 读账号 + 任务 + 线路 + 开关（成功后自动退出演示） */
