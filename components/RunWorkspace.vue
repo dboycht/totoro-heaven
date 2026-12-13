@@ -267,16 +267,17 @@
               {{ lanePlanLaps }} 圈 · 起始第 {{ lanePlanBaseLane }} 道
             </v-chip>
             <v-spacer />
-            <!-- 二态滑块（用户要求的"开关"）：开 ⇒ 生成初始换圈图；关 ⇒ 回到旧口径 -->
-            <v-switch
+            <!--
+              二态滑块（用户要求的"开关"）：开 ⇒ 生成初始换圈图；关 ⇒ 回到旧口径。
+              🆕 2026-12-13（用户指着这颗问"这个上面还有个开关"）：玻璃档要走上游 `GlassSwitch`；
+              `inset` 只透给非玻璃档的 `v-switch`，浅色/深色观感与改造前一致。
+            -->
+            <GlassSwitch
               v-model="lanePlanEnabled"
-              color="primary"
-              density="compact"
-              hide-details
-              inset
               label="开启换圈"
               :disabled="isBusy || !lanePlanLapM"
-              class="lane-switch flex-grow-0"
+              inset
+              class="flex-grow-0"
             />
           </v-card-title>
           <v-card-text>

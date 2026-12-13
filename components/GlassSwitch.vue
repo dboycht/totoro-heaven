@@ -12,6 +12,7 @@
     :model-value="modelValue"
     :label="label"
     :disabled="disabled"
+    :inset="inset"
     color="primary"
     density="compact"
     hide-details
@@ -36,8 +37,13 @@ const props = withDefaults(
     description?: string
     size?: 'sm' | 'md' | 'lg'
     disabled?: boolean
+    /**
+     * 只影响**非玻璃档**的 `v-switch`（圆角轨道里塞住拇指，Material 3 那种观感）。
+     * 上游玻璃开关没有这个参数 —— 玻璃档一律是它自己的形状，别把两档硬对齐。
+     */
+    inset?: boolean
   }>(),
-  { size: 'md', disabled: false },
+  { size: 'md', disabled: false, inset: false },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
