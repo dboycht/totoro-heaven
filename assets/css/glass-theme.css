@@ -224,10 +224,16 @@ html.glass .v-dialog > .v-overlay__content > .v-sheet {
   border-radius: 14px !important;
 }
 
-/* 卡片里的表格/列表不要再叠一层底色（否则玻璃被自己盖住） */
-html.glass .v-card .v-table,
-html.glass .v-card .v-list,
-html.glass .v-card .v-expansion-panel {
+/*
+ * 玻璃里的表格/列表不要再叠一层底色（Vuetify 给 `.v-list` 的默认底是 `rgba(var(--v-theme-surface))`，
+ * 不中和掉就是一块白板压在玻璃上）。
+ *
+ * ⚠️ 判据不能写成"在 `.v-card` 里"：玻璃对话框（`GlassDialog`）的内容是投进**引擎面板**的，
+ *    外面根本没有 `v-card` ⇒ 按 `.v-card` 判会漏掉整块对话框内容（2026-12-13 用户截图：
+ *    关于弹窗那四行「版本/作者/GitHub/许可」是白的）。所以按**玻璃内容容器**判：
+ *    卡片面板与对话框内容区都算。
+ */
+html.glass :is(.v-card, .glass-dialog-body) :is(.v-table, .v-list, .v-expansion-panel) {
   background: transparent !important;
 }
 
