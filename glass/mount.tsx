@@ -6,7 +6,7 @@
  *   ② 卸载必须 `root.unmount()`，否则 canvas 与 WebGL 上下文留在内存里；
  *   ③ 只在客户端调用（本项目 `ssr:false`，但组件里仍要 `onMounted` 才碰 DOM）。
  *
- * ⚠️ 当前零引用：真正要用玻璃的页面再 import（见 `glass/README.md`）。
+ * 各玻璃壳各自 import 本文件（清单见 `glass/README.md`「现状：谁在用」）。
  */
 import { createRoot, type Root } from 'react-dom/client'
 import type { ReactNode } from 'react'

@@ -4,7 +4,7 @@
  * 真玻璃要靠 canvas 逐帧画（`glass/liquid-glass/engine.ts`），而我们的内容全是 Vue/Vuetify 的 DOM。
  * 两层叠起来最省事：底下 React 画一块绝对定位的玻璃，上面 Vue 用 slot 放文字与控件，两边互不认识。
  *
- * ⚠️ 当前**零引用**（只是把接法备好）；外观全部来自上游组件与引擎常数，这里不写任何"像玻璃"的样式。
+ * 现在由 `components/glass-card-panel/island.tsx` 使用；外观全部来自上游组件与引擎常数，这里不写任何"像玻璃"的样式。
  */
 import { GlassCard } from './liquid-glass'
 
