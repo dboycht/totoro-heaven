@@ -263,6 +263,7 @@ $content = (Get-Content $srcLauncher -Raw -Encoding UTF8) -replace "__APP_VERSIO
 # as ANSI (see wiring guard R13 / E14).
 Copy-Item (Join-Path $PSScriptRoot 'banner.mjs') (Join-Path $distSea 'banner.mjs') -Force
 Copy-Item (Join-Path $PSScriptRoot 'portOwner.mjs') (Join-Path $distSea 'portOwner.mjs') -Force
+Copy-Item (Join-Path $PSScriptRoot 'launcherState.mjs') (Join-Path $distSea 'launcherState.mjs') -Force
 $bundleArgs = @($tmpLauncher, '--bundle', '--platform=node', '--format=cjs', '--target=node22', "--outfile=$distSea/launcher.bundle.cjs")
 & $esbuild @bundleArgs
 if ($LASTEXITCODE -ne 0) { throw 'esbuild failed' }

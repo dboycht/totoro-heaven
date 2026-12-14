@@ -33,6 +33,7 @@ import net from 'node:net'
 import { exec, spawnSync } from 'node:child_process'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { buildBanner } from '../sea/banner.mjs'
+import { formatLauncherState, parseLauncherState, probeOrder, stateFilePath } from '../sea/launcherState.mjs'
 import {
   UNKNOWN_APP,
   classifyBindError,
@@ -50,6 +51,9 @@ const APP_VERSION = String(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'pack
 const ENTRY = path.join(REPO_ROOT, '.output', 'server', 'index.mjs')
 const RUNTIME_DIR = path.join(os.tmpdir(), 'totoro-heaven-runtime')
 const LOCK_FILE = path.join(RUNTIME_DIR, 'startup.lock')
+/* 上次实际端口记号（与 Windows launcher 同一份实现，见 `pack/sea/launcherState.mjs`）——
+ * 服务被挤到候选段之外时，段扫描认不出自己；结束语里那句判据以 Windows 的 3309 为例。 */
+const STATE_FILE = stateFilePath(os.tmpdir())
 const NO_BROWSER = process.env.TOTORO_NO_BROWSER === '1'
 
 const PREFERRED_PORT = (() => {
@@ -58,6 +62,38 @@ const PREFERRED_PORT = (() => {
 })()
 let PORT = PREFERRED_PORT
 const banner = (variant) => buildBanner({ variant, version: APP_VERSION, port: PORT })
+
+function readLauncherState() {
+  try {
+    return parseLauncherState(fs.readFileSync(STATE_FILE, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 记下本次端口。**只在服务真正监听之后写**：构建/解包的窗口由启动锁负责，
+ * 提前写反而会让"同时双击两次"里的后者把前者留下的记号覆盖掉。
+ */
+function writeLauncherState(port) {
+  try {
+    fs.writeFileSync(STATE_FILE, formatLauncherState({ port, origin: `http://localhost:${port}/`, pid: process.pid }))
+  } catch {
+    /* 写不了不影响启动：只是退回端口段扫描 */
+  }
+}
+
+/**
+ * 找出"已经在跑的本工具"：先探上次实际端口（可能落在 3000~3020 之外），再探候选段。
+ * `quick` 只探两项，给持锁等待期的高频轮询用。
+ */
+async function findRunningInstance({ quick = false } = {}) {
+  const state = readLauncherState()
+  for (const p of probeOrder({ statePort: state?.port, preferred: PREFERRED_PORT, span: quick ? 0 : 20 })) {
+    if (await looksLikeOurApp(p)) return { port: p, origin: state?.port === p ? state.origin : `http://localhost:${p}/` }
+  }
+  return null
+}
 
 /* ===== 端口探测（与 launcher.mjs 逐字同语义）===== */
 
@@ -190,12 +226,12 @@ async function closeOwners(groups) {
 }
 
 async function pickPort() {
-  for (let p = PREFERRED_PORT; p <= PREFERRED_PORT + 20; p++) {
-    if (await looksLikeOurApp(p)) {
-      console.log(`  ℹ 检测到本工具已在 http://localhost:${p}/ 运行，直接打开浏览器（不再重复启动服务）。`)
-      console.log('  ℹ 原因：同一时间只应运行一个本程序实例（多个实例会互相抢端口与锁）。')
-      await openBrowserThenExit(`http://localhost:${p}/`)
-    }
+  // 先探"上次实际端口"，再扫候选段 —— 服务被挤到段外时，只扫 3000~3020 认不出自己（待办 20）
+  const running = await findRunningInstance()
+  if (running) {
+    console.log(`  ℹ 检测到本工具已在 ${running.origin} 运行，直接打开浏览器（不再重复启动服务）。`)
+    console.log('  ℹ 原因：同一时间只应运行一个本程序实例（多个实例会互相抢端口与锁）。')
+    await openBrowserThenExit(running.origin)
   }
   /** 每个端口"为什么绑不上"（`in-use` / `reserved` / 其它），全占时用来分辨两种完全不同的情况 */
   const blocked = new Map()
@@ -306,9 +342,12 @@ async function acquireStartupLock() {
   fs.mkdirSync(RUNTIME_DIR, { recursive: true })
   for (let attempt = 0; ; attempt++) {
     // 等待期间对方可能已把服务起起来 ⇒ 直接打开浏览器退出，绝不往下走
-    if (attempt > 0 && attempt % 2 === 0 && (await looksLikeOurApp(PREFERRED_PORT))) {
-      console.log(`  ℹ 本工具已在 http://localhost:${PREFERRED_PORT}/ 运行，直接打开浏览器。`)
-      await openBrowserThenExit(`http://localhost:${PREFERRED_PORT}/`)
+    if (attempt > 0 && attempt % 2 === 0) {
+      const running = await findRunningInstance({ quick: true })
+      if (running) {
+        console.log(`  ℹ 本工具已在 ${running.origin} 运行，直接打开浏览器。`)
+        await openBrowserThenExit(running.origin)
+      }
     }
     try {
       const fd = fs.openSync(LOCK_FILE, 'wx')
@@ -405,10 +444,11 @@ async function main() {
   if (waitedAttempts > 0) {
     // 刚等来的锁：对方刚放锁、可能还在 import→listen 的路上 ⇒ 1.2s 缓冲复查（E90 同源）
     await new Promise((r) => setTimeout(r, 1200))
-    if (await looksLikeOurApp(PORT)) {
+    const running = await findRunningInstance()
+    if (running) {
       releaseStartupLock()
-      console.log(`  ℹ 本工具已在 http://localhost:${PORT}/ 运行（另一个实例先启动完了），直接打开浏览器。`)
-      await openBrowserThenExit(`http://localhost:${PORT}/`)
+      console.log(`  ℹ 本工具已在 ${running.origin} 运行（另一个实例先启动完了），直接打开浏览器。`)
+      await openBrowserThenExit(running.origin)
     }
   }
   // ⑥ 服务就绪后开浏览器
@@ -422,6 +462,8 @@ async function main() {
   }
   // ⑧ in-process 起服务（与 EXE 同机制；import 返回即已监听）
   await import(pathToFileURL(ENTRY).href)
+  // 服务真监听之后刷新一次（此时 origin 已确定）
+  writeLauncherState(PORT)
   // ⑨ 服务已监听 ⇒ 放锁（之后的第二个实例会被 pickPort 的"已在运行"路径接走）
   releaseStartupLock()
 }

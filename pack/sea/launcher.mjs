@@ -7,6 +7,7 @@ import { exec } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import * as tar from 'tar'
 import { buildBanner } from './banner.mjs'
+import { formatLauncherState, parseLauncherState, probeOrder, stateFilePath } from './launcherState.mjs'
 import {
   UNKNOWN_APP,
   buildPsOwnerQuery,
@@ -221,13 +222,16 @@ async function pickPort() {
    * ⇒ 起**第二个实例**；而第二个实例启动时会清空并重解包**共享目录**（`%TEMP%\totoro-heaven-runtime`）
    * ⇒ 正在服务的第一个实例开始偶发 500/`ERR_MODULE_NOT_FOUND`。
    * 判据：**"本工具是否已在运行"必须在整个候选端口段上判断**（空闲端口探测失败是瞬时的，代价可忽略）。
+   *
+   * 🔴 2026-12-14（待办 20）：段扫描还不够 —— 服务被系统保留段挤到 3309 时，3000~3020 里根本没有自己。
+   * 所以先探"上次实际端口"（`./launcherState.mjs`），再做段扫描；命中就开浏览器退出，
+   * 否则第二次双击会打第二份 banner、并把共享解包目录 rmSync 重来。
    */
-  for (let p = PREFERRED_PORT; p <= PREFERRED_PORT + 20; p++) {
-    if (await looksLikeOurApp(p)) {
-      console.log(`  ℹ 检测到本工具已在 http://localhost:${p}/ 运行，直接打开浏览器（不再重复启动服务）。`)
-      console.log('  ℹ 原因：同一时间只应运行一个本程序实例（多个实例会共用同一个临时解包目录，可能互相影响）。')
-      await openBrowserThenExit(`http://localhost:${p}/`)
-    }
+  const running = await findRunningInstance()
+  if (running) {
+    console.log(`  ℹ 检测到本工具已在 ${running.origin} 运行，直接打开浏览器（不再重复启动服务）。`)
+    console.log('  ℹ 原因：同一时间只应运行一个本程序实例（多个实例会共用同一个临时解包目录，可能互相影响）。')
+    await openBrowserThenExit(running.origin)
   }
   /** 每个端口"为什么绑不上"（`in-use` / `reserved` / 其它），全占时用来分辨两种完全不同的情况 */
   const blocked = new Map()
@@ -390,6 +394,46 @@ const banner = (variant) => buildBanner({ variant, version: APP_VERSION, port: P
  */
 const LOCK_FILE = path.join(RUNTIME_DIR, 'startup.lock')
 
+/* ===== 上次实际端口记号（2026-12-14，待办 20）=====
+ * 端口段扫描只能发现"3000~3020 里的自己"；服务被系统保留段挤到 3309 时它看不见，
+ * 于是第二次双击会打第二份 banner、并重解包共享目录。记号文件把"我上次在哪个端口"留下来，
+ * 启动时先探它（解析规则与探活顺序见 `./launcherState.mjs`）。
+ */
+const STATE_FILE = stateFilePath(os.tmpdir())
+
+function readLauncherState() {
+  try {
+    return parseLauncherState(fs.readFileSync(STATE_FILE, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 记下本次端口。**只在服务真正监听之后写**：解包/构建的窗口由启动锁负责，
+ * 提前写反而会让"同时双击两次"里的后者把前者留下的记号覆盖掉（两条记录互相踩）。
+ */
+function writeLauncherState(port) {
+  try {
+    fs.writeFileSync(STATE_FILE, formatLauncherState({ port, origin: `http://localhost:${port}/`, pid: process.pid }))
+  } catch {
+    /* 写不了（权限/杀软）不影响启动：只是退回端口段扫描 */
+  }
+}
+
+/**
+ * 找出"已经在跑的本工具"。
+ * 先探上次实际端口（可能落在 3000~3020 之外），再探候选段；命中返回它的 origin。
+ * `quick` 只探两项，给持锁等待期的高频轮询用。
+ */
+async function findRunningInstance({ quick = false } = {}) {
+  const state = readLauncherState()
+  for (const p of probeOrder({ statePort: state?.port, preferred: PREFERRED_PORT, span: quick ? 0 : 20 })) {
+    if (await looksLikeOurApp(p)) return { port: p, origin: state?.port === p ? state.origin : `http://localhost:${p}/` }
+  }
+  return null
+}
+
 function pidAlive(pid) {
   try {
     process.kill(pid, 0)
@@ -402,9 +446,12 @@ function pidAlive(pid) {
 async function acquireStartupLock() {
   for (let attempt = 0; ; attempt++) {
     // 等待期间对方可能已把服务起起来（解包完就监听了）⇒ 直接打开浏览器退出，**绝不继续解包**
-      if (attempt > 0 && attempt % 2 === 0 && (await looksLikeOurApp(PREFERRED_PORT))) {
-      console.log(`  ℹ 本工具已在 http://localhost:${PREFERRED_PORT}/ 运行，直接打开浏览器。`)
-      await openBrowserThenExit(`http://localhost:${PREFERRED_PORT}/`)
+    if (attempt > 0 && attempt % 2 === 0) {
+      const running = await findRunningInstance({ quick: true })
+      if (running) {
+        console.log(`  ℹ 本工具已在 ${running.origin} 运行，直接打开浏览器。`)
+        await openBrowserThenExit(running.origin)
+      }
     }
     try {
       // 'wx'：独占创建；已存在则抛 EEXIST ⇒ 走等待分支
@@ -463,10 +510,11 @@ async function extractAssets() {
   // 若对方已监听，直接打开浏览器退出（绝不 rmSync 对方正在服务的目录）。没等过锁 ⇒ 不用缓冲。
   if (waitedAttempts > 0) {
     await new Promise((r) => setTimeout(r, 1200))
-    if (await looksLikeOurApp(PORT)) {
+    const running = await findRunningInstance()
+    if (running) {
       releaseStartupLock()
-      console.log(`  ℹ 本工具已在 http://localhost:${PORT}/ 运行（另一个实例先启动完了），直接打开浏览器。`)
-      await openBrowserThenExit(`http://localhost:${PORT}/`)
+      console.log(`  ℹ 本工具已在 ${running.origin} 运行（另一个实例先启动完了），直接打开浏览器。`)
+      await openBrowserThenExit(running.origin)
     }
   }
   for (const sub of ['server', 'public']) {
@@ -598,10 +646,11 @@ async function main() {
   // ②.5 解包期间的竞态收口（E90）：解包要几秒，这期间另一个实例可能已把服务起了起来
   //    （我们手里的 PORT 是解包**之前**选的）。重扫一遍：是我们 ⇒ 打开浏览器优雅退出；
   //    端口被别的程序占了 ⇒ 换下一个可用端口再起（横幅已打、以提示行为准）。
-  if (await looksLikeOurApp(PORT)) {
+  const alreadyUp = await findRunningInstance()
+  if (alreadyUp) {
     releaseStartupLock()
-    console.log(`  ℹ 本工具已在 http://localhost:${PORT}/ 运行（另一个实例先启动完了），直接打开浏览器。`)
-    await openBrowserThenExit(`http://localhost:${PORT}/`)
+    console.log(`  ℹ 本工具已在 ${alreadyUp.origin} 运行（另一个实例先启动完了），直接打开浏览器。`)
+    await openBrowserThenExit(alreadyUp.origin)
   }
   if (!(await isPortFree(PORT))) {
     for (let p = PORT + 1; p <= PREFERRED_PORT + 20; p++) {
@@ -628,6 +677,8 @@ async function main() {
     console.log(banner('full'))
   }
   await import(pathToFileURL(entry).href)
+  // 服务真监听之后刷新一次（此时 origin 已确定）
+  writeLauncherState(PORT)
   // ④ 服务已监听（E90）：到这里才放启动锁 —— 之后的第二个实例会被 pickPort 的
   //    "已在运行"路径接走，不会再有"解包竞态/清掉对方正在服务的目录"。
   releaseStartupLock()
