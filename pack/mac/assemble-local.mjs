@@ -13,6 +13,7 @@
  *     pack/mac/launch.mjs            ← 启动器（端口探测 / 单实例 / 只绑 loopback）
  *     pack/sea/banner.mjs            ← launch.mjs 的依赖（横幅单一来源）
  *     pack/sea/portOwner.mjs         ← launch.mjs 的依赖（端口占用者解析 / 可关判定）
+ *     pack/sea/launcherState.mjs     ← launch.mjs 的依赖（上次实际端口记号 / 单实例探活顺序）
  *     .output/                       ← `npm run build` 产物（自包含，无需 node_modules）
  *
  * ⚠️ 这是**本地开发态**更新件，不是发布物：版本号 = `package.json` 的开发版本号，
@@ -52,6 +53,7 @@ const COPY_FILES = [
   ['pack/mac/launch.mjs', 'pack/mac/launch.mjs'],
   ['pack/sea/banner.mjs', 'pack/sea/banner.mjs'],
   ['pack/sea/portOwner.mjs', 'pack/sea/portOwner.mjs'],
+  ['pack/sea/launcherState.mjs', 'pack/sea/launcherState.mjs'],
   ['package.json', 'package.json'],
 ]
 
