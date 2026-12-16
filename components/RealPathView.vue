@@ -99,17 +99,20 @@ const localLineLabel = computed(() => {
 })
 /** 「存到哪个地点」的选项 = 任务线路 + 本机键 + 库里已有的地点（去重） */
 const locationItems = computed(() => {
-  const out: { value: string; title: string }[] = []
+  const out: { value: string; title: string; name: string }[] = []
   const seen = new Set<string>()
-  const push = (value: string, title: string) => {
+  const push = (value: string, name: string, title = name) => {
     const v = String(value ?? '').trim()
     if (!v || seen.has(v)) return
     seen.add(v)
-    out.push({ value: v, title })
+    out.push({ value: v, title, name })
   }
   /** ⚠️ 本机键放**最后**：有官方线路时，用户要选的多半是线路（自动匹配也会指向线路） */
   for (const l of taskLines.value) push(l.value, l.title)
-  for (const e of lib.entries.value) push(String(e.lineId), `${String(e.lineName || e.lineId)}（本机已有）`)
+  for (const e of lib.entries.value) {
+    const name = String(e.lineName || e.lineId).replace(/(?:（本机已有）)+$/, '').trim() || String(e.lineId)
+    push(String(e.lineId), name, `${name}（本机已有）`)
+  }
   push(LOCAL_FREE_LINE_ID, localLineLabel.value)
   return out
 })
@@ -139,7 +142,7 @@ watch(
   },
   { immediate: true },
 )
-const targetLineName = computed(() => locationItems.value.find((i) => i.value === targetLineId.value)?.title ?? targetLineId.value)
+const targetLineName = computed(() => locationItems.value.find((i) => i.value === targetLineId.value)?.name ?? targetLineId.value)
 
 /**
  * 预设名（留空 ⇒ 自动命名）。
@@ -392,9 +395,7 @@ const pendingImports = ref<{ file: string; entryName: string; item: { name: stri
 /** 用户在弹窗里选的地点 */
 const pendingPlaceId = ref<string>(LOCAL_FREE_LINE_ID)
 /**
- * **可选地点表**（含官方线路点列）—— 自动归类与弹窗下拉共用这一份。
- * ⚠️ 与 locationItems 的区别：那个是给下拉用的（只有 value/title），
- * 这里额外带上 pointList，几何匹配要用。
+ * 自动归类使用地点原名和官方线路点列。下拉显示使用 locationItems 的 title。
  */
 const placeOptions = computed(() => {
   const out: { value: string; title: string; pointList?: { latitude: number; longitude: number }[] }[] = []
@@ -407,7 +408,7 @@ const placeOptions = computed(() => {
   }
   /** 官方线路优先（几何匹配只能靠它们） */
   for (const l of taskLinesWithGeometry.value) push(l.pointId, l.pointName, l.pointList)
-  for (const i of locationItems.value) push(i.value, i.title)
+  for (const i of locationItems.value) push(i.value, i.name)
   return out
 })
 const pendingPlaceName = computed(
@@ -818,7 +819,7 @@ const recordLabel = (r: { startTime: string; km: number | null; passType: number
                   </v-list>
                   <v-select
                     v-model="pendingPlaceId"
-                    :items="placeOptions"
+                    :items="locationItems"
                     item-title="title"
                     item-value="value"
                     label="存到哪个地点"
