@@ -1,10 +1,11 @@
 /**
  * 真实提交报文构造（纯函数，零依赖，有单测）
  *
- * 字段口径全部来自 **2026-09-14 实测**（`_mp-analyze/9-14-实测日志.md`）：
- *   - `sunRunExercises` 18 字段逐字对齐（含 `steps:""` 实测空串、`flag:"1"`、token 在 body 再传一份）
- *   - `sunRunExercisesDetail`：**只有 3 个字段** `pointList + scantronId + token`（2026-09-16 修正；
- *     点必须带 `time:"HH:mm:ss"`，否则服务端判「GPS位置为空！」整条拒收）
+ * 字段口径来自 **2026-09-14 实测** + **v74 反编译核对**：
+ *   - `sunRunExercises` 正常 18 字段逐字对齐（`steps:""`、`flag:"1"`、token 在 body 再传一份）；
+ *     v74 离场强停才追加 `forceStop` / `stopReason` / `offsiteDistance`
+ *   - `sunRunExercisesDetail` v74 主路径：`pointList + motionTelemetry + runType + forceStop +
+ *     stopReason + offsiteDistance + scantronId + token`（点必须带 `time:"HH:mm:ss"` 与 `timestamp`）
  *   - `getRunBegin`：`paperId = line.taskId`、`lineId = line.pointId`、**不带 token**（源码实测）
  *     （🆕 2026-09-22：服务端未下发线路的任务改用**任务号兜底** `paperId = task.taskId`、`lineId = ''`，
  *      见 `buildRunBeginRequest` 的说明）
@@ -12,11 +13,11 @@
  * ⚠️ 这些函数只负责"拼报文"；实际请求、等待与判定在 `composables/useMpReal.ts`。
  *
  * 🆕 2026-11-30（issue #21）：`version` / `phoneInfo` **不再各自写死**，而是从
- *   `src/mp/deviceProfile.ts` 的**同一份设备画像**派生（三段式 / 纯品牌串 / 签到口径三处拼接不同）。
+ *   `src/mp/deviceProfile.ts` 的**同一份设备画像**派生（v74 起成绩与建场次同为三段式）。
  *   原先写死 `4.1.12.55` / `microsoft&microsoft&Windows 11 x64`（PC 微信 9-14 真包），
  *   与"清晨户外用手机跑步"矛盾，且 UA（透传浏览器）与报文声称的设备互相打架。
  */
-import type { MpRunLine, MpScoreDetailRequest, MpScoreRequest, MpSunrunTask } from '../../src/mp/types'
+import type { MpMotionTelemetry, MpRunLine, MpScoreDetailRequest, MpScoreRequest, MpSunrunTask } from '../../src/mp/types'
 import {
   getActiveDeviceProfileId,
   phoneInfoBeginOf,
@@ -53,8 +54,8 @@ export interface RealSubmitContext {
   durationSeconds: number
   /** 自算拟合度（0~1，服务端判定阈值来自 task.fitDegree） */
   fitDegree: number
-  /** 轨迹点（提交与轨迹明细都用它） */
-  points: { latitude: number; longitude: number }[]
+  /** 轨迹点（提交与轨迹明细都用它；accuracy 若来源带则原样保留） */
+  points: { latitude: number; longitude: number; accuracy?: number }[]
   /** 会话 token（header 与 body 各一份） */
   token: string
   /** getRunBegin 返回的会话 id */
@@ -69,6 +70,8 @@ export interface RealSubmitContext {
    * 缺省 = 客户端当前画像（`getActiveDeviceProfileId()`）；服务端作业一律**显式传**自己的那份。
    */
   deviceProfileId?: string
+  /** v74 遥测（由仿真器/采集器产出；缺省或 null = 官方无分析器兜底分支） */
+  motionTelemetry?: MpMotionTelemetry | null
 }
 
 /**
@@ -114,6 +117,20 @@ export function buildRunBeginRequest(context: {
 /** 报文的 runType 口径：`0` = 阳光跑（默认） / `1` = 自由跑（源码 `2 -> 1`，见 `toSubmitRunType`） */
 export interface ScorePayloadOptions {
   runType?: 0 | 1
+  /** v74 离场强制结束（仅 true 时成绩报文追加 forceStop/stopReason/offsiteDistance） */
+  forceStop?: boolean
+  stopReason?: string
+  offsiteDistance?: number
+}
+
+/** 明细报文选项：在成绩选项之上多一份 v74 motionTelemetry */
+export interface ScoreDetailPayloadOptions extends ScorePayloadOptions {
+  motionTelemetry?: MpMotionTelemetry | null
+}
+
+const distanceOrZero = (value: unknown): number => {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : 0
 }
 
 /**
@@ -135,9 +152,9 @@ export function buildScoreRequest(context: RealSubmitContext, options: ScorePayl
   })
   const time = buildTimeFields(context.startMs, context.endMs)
   const freeRun = runType === 1
-  // 🆕 issue #21：`version` / `phoneInfo` 与 `getRunBegin` **同一份画像**（`phoneInfo` 取纯品牌串，见上）
+  // 🆕 issue #21 / v74：`version` / `phoneInfo` 与 `getRunBegin` **同一份画像**（三段式）
   const profile = resolveDeviceProfile(context.deviceProfileId ?? getActiveDeviceProfileId())
-  return {
+  const req: MpScoreRequest = {
     scantronId: context.scantronId,
     stuNumber: context.snCode,
     schoolCode: context.schoolCode,
@@ -159,20 +176,34 @@ export function buildScoreRequest(context: RealSubmitContext, options: ScorePayl
     sunrunPathPointList: freeRun ? [] : (context.line?.pointList ?? []),
     flag: '1',
   }
+  if (options.forceStop) {
+    req.forceStop = '1'
+    req.stopReason = options.stopReason ?? ''
+    req.offsiteDistance = distanceOrZero(options.offsiteDistance)
+  }
+  return req
 }
 
 /** sunRunExercisesDetail 报文（轨迹明细；顺序上必须在成绩成功之后）
  *
- * ⚠️ 2026-09-16 修正（用户真跑对比后查实）：小程序**只发 3 个字段**
- *   `{ pointList: polyline[0].points, scantronId, token }`（v65/v67 逐字一致）；
- *   且每个点形如 `{ latitude, longitude, time: "HH:mm:ss" }`。
- *   我们此前多发 `gyroscope/accelerometer/cheatCode`（来自第三方实现，小程序并没有），
- *   且**点里漏了 `time`** → 服务端回 `code:"1", message:"GPS位置为空！"` 整条拒收 →
- *   云端 `pointList = null` → 详情页地图没有轨迹（见 `_mp-analyze/capture/submit-result.json` 与 ERROR.md E33）。
+ * v74 主路径由 `pages/run/index.js` 经 `uploadRunDetail` 发送：
+ *   `{ pointList, motionTelemetry, runType, forceStop, stopReason, offsiteDistance, scantronId, token }`。
+ * 正常跑 `runType` 为 "0"（自由跑 "1"）、`forceStop:"0"`、`stopReason:""`、`offsiteDistance:0`；
+ * 观测到官方无分析器/stop 失败时 `motionTelemetry` 会是 null。
+ * 每个点必须带 `time:"HH:mm:ss"`（缺了服务端判「GPS位置为空！」），v74 另带 `timestamp`（毫秒）。
  */
-export function buildScoreDetailRequest(context: RealSubmitContext): MpScoreDetailRequest {
+export function buildScoreDetailRequest(
+  context: RealSubmitContext,
+  options: ScoreDetailPayloadOptions = {},
+): MpScoreDetailRequest {
+  const telemetry = options.motionTelemetry !== undefined ? options.motionTelemetry : (context.motionTelemetry ?? null)
   return {
     pointList: withPointTimes(context.points, context.startMs, context.durationSeconds),
+    motionTelemetry: telemetry,
+    runType: String(options.runType ?? 0),
+    forceStop: options.forceStop ? '1' : '0',
+    stopReason: options.stopReason ?? '',
+    offsiteDistance: distanceOrZero(options.offsiteDistance),
     scantronId: context.scantronId,
     token: context.token,
   }

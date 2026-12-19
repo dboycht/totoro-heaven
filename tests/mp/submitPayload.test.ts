@@ -19,7 +19,7 @@ import {
   phoneInfoScoreOf,
   resolveDeviceProfile,
 } from '../../utils/mp/deviceProfile.ts'
-import type { MpRunLine, MpSunrunTask } from '../../src/mp/types.ts'
+import type { MpMotionTelemetry, MpRunLine, MpSunrunTask } from '../../src/mp/types.ts'
 
 /**
  * 🆕 issue #21：报文里的 `version` / `phoneInfo` 来自**设备画像**。
@@ -191,7 +191,8 @@ test('buildScoreRequest：18 字段齐全且格式正确', () => {
   assert.equal(req.taskId, 'sunrunTaskPaper-20210917000004')
   assert.deepEqual(req.sunrunPathPointList, line.pointList, '官方线路点列原样带上')
   assert.equal(req.token, 'TESTTOKEN', '请求体里也带一份 token')
-  assert.equal(req.phoneInfo, phoneInfoScoreOf(profile), '纯品牌串（源码 || 优先级 bug 的实际结果）')
+  assert.equal(req.phoneInfo, phoneInfoScoreOf(profile), 'v74 起与 getRunBegin 同三段式')
+  assert.equal(req.phoneInfo, 'Xiaomi&23127PN0CC&Android 14')
   assert.equal(req.version, profile.wechatVersion)
   assert.equal(req.evaluateDate, '2026-09-14')
   assert.equal(req.startTime, '21:33:43')
@@ -240,20 +241,64 @@ test('buildScoreRequest：纯函数 —— 同参数两次调用结果一致（�
   assert.deepEqual(a, b)
 })
 
-test('buildScoreDetailRequest：只有 3 个字段，且每个点都带 time（HH:mm:ss）', () => {
-  const req = buildScoreDetailRequest(makeContext())
-  // 依据：小程序源码 `data:{pointList:h.data.polyline[0].points, scantronId:w, token}`（v65/v67 逐字一致）
-  assert.deepEqual(Object.keys(req).sort(), ['pointList', 'scantronId', 'token'])
+test('buildScoreDetailRequest：v74 字段齐全，且每个点都带 time（HH:mm:ss）与 timestamp', () => {
+  const ctx = makeContext()
+  const req = buildScoreDetailRequest(ctx)
+  // 依据：v74 `uploadRunDetail` 发送 pointList/motionTelemetry/runType/forceStop/stopReason/offsiteDistance/scantronId/token
+  assert.deepEqual(Object.keys(req).sort(), [
+    'forceStop',
+    'motionTelemetry',
+    'offsiteDistance',
+    'pointList',
+    'runType',
+    'scantronId',
+    'stopReason',
+    'token',
+  ])
+  assert.equal(req.motionTelemetry, null, '缺省无仿真遥测 ⇒ 官方 stop 失败/无分析器的 null 兜底')
+  assert.equal(req.runType, '0')
+  assert.equal(req.forceStop, '0')
+  assert.equal(req.stopReason, '')
+  assert.equal(req.offsiteDistance, 0)
   assert.equal(req.scantronId, 'sunrunId202609142335')
   assert.equal(req.token, 'TESTTOKEN')
   assert.equal(req.pointList.length, points.length)
   // ⚠️ 服务端要求点里有 time（缺了会回 `code:"1" GPS位置为空！` 整条拒收，见 ERROR.md E33）
   for (const p of req.pointList) {
     assert.match(p.time, /^\d{2}:\d{2}:\d{2}$/, `点的时间格式不对：${p.time}`)
+    assert.equal(typeof p.timestamp, 'number')
   }
   assert.equal(req.pointList[0]!.latitude, points[0]!.latitude)
   assert.equal(req.pointList[0]!.time, '21:33:43', '首点=起跑时刻')
   assert.equal(req.pointList[req.pointList.length - 1]!.time, '21:49:43', '末点=结束时刻（durationSeconds=960）')
+  assert.equal(req.pointList[0]!.timestamp, ctx.startMs)
+  assert.equal(req.pointList[req.pointList.length - 1]!.timestamp, ctx.startMs + 960_000)
+})
+
+test('buildScoreDetailRequest：runType / motionTelemetry / 离场强停字段可透传', () => {
+  const telemetry = { algoVersion: 'v3_obs' } as unknown as MpMotionTelemetry
+  const req = buildScoreDetailRequest(makeContext(), {
+    runType: 1,
+    motionTelemetry: telemetry,
+    forceStop: true,
+    stopReason: '离场超限',
+    offsiteDistance: 123.4,
+  })
+  assert.equal(req.runType, '1')
+  assert.equal(req.motionTelemetry, telemetry)
+  assert.equal(req.forceStop, '1')
+  assert.equal(req.stopReason, '离场超限')
+  assert.equal(req.offsiteDistance, 123.4)
+})
+
+test('buildScoreRequest：v74 离场强停才追加 3 字段，正常跑仍 18 字段', () => {
+  const normal = buildScoreRequest(makeContext())
+  assert.equal('forceStop' in normal, false)
+  const forced = buildScoreRequest(makeContext(), { forceStop: true, stopReason: '离场超限', offsiteDistance: 123.4 })
+  assert.equal(forced.forceStop, '1')
+  assert.equal(forced.stopReason, '离场超限')
+  assert.equal(forced.offsiteDistance, 123.4)
+  assert.equal(Object.keys(forced).length, 21)
 })
 
 test('toSubmitPoints：字符串坐标转数字（接口习惯 6 位小数）', () => {

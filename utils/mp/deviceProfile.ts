@@ -4,8 +4,8 @@
  * ## 为什么需要
  * 上游（`wxxcx.xtotoro.com`）从三处看到"请求来自什么设备"：
  *   ① HTTP `User-Agent` 头（代理 / 直连都要带）；
- *   ② 报文体里的 `phoneInfo`（`getRunBegin` 是 `brand&model&system` 三段式；
- *      `sunRunExercises` 因源码 `||` 优先级 bug 只发 `brand`）；
+ *   ② 报文体里的 `phoneInfo`（`getRunBegin` 与 v74 起的 `sunRunExercises` 都是
+ *      `brand&model&system` 三段式；v73 及更早的 `sunRunExercises` 因 `||` 优先级 bug 只发 `brand`）；
  *   ③ 报文体里的 `version`（= 微信客户端版本，如 `8.0.50`）。
  *
  * 原先这三处是**各写各的**：UA 透传浏览器 UA、`phoneInfo` 写死 `microsoft&microsoft&Windows 11 x64`、
@@ -15,7 +15,7 @@
  *
  * ## 口径（都是可执行判据）
  *   · `phoneInfoBegin` = `brand + "&" + model + "&" + system`（`getRunBegin` 源码逐字拼接）；
- *   · `phoneInfoScore` = `brand`（源码 `||` 优先级 bug 的实际结果，**不是**三段式）；
+ *   · `phoneInfoScore` = `brand&model&system`（v74 起与 `getRunBegin` 同三段式；旧版 `||` bug 已修正）；
  *   · `phoneInfoMornSign` = `brand + "/" + model + "/" + system + " VX:" + wechatVersion`
  *     （早操签到页 `onLoad` 的 `systemInfoStr`，见 `_mp-analyze/v73-mac/extracted_v73/app-service.js`）；
  *   · `version` 一律取 `wechatVersion` —— 必须与本画像 UA 里的 `MicroMessenger/x.y.z` 对得上，
@@ -334,9 +334,9 @@ export function phoneInfoBeginOf(profile: DeviceProfile): string {
   return `${profile.brand}&${profile.model}&${profile.system}`
 }
 
-/** `sunRunExercises` 的 `phoneInfo`：源码 `||` 优先级 bug ⇒ **纯品牌串**（别"修好"它） */
+/** `sunRunExercises` 的 `phoneInfo`：v74 起为 `brand&model&system` 三段式（与 getRunBegin 同口径） */
 export function phoneInfoScoreOf(profile: DeviceProfile): string {
-  return profile.brand
+  return `${profile.brand}&${profile.model}&${profile.system}`
 }
 
 /** 早操签到的 `phoneInfo`：`brand/model/system VX:version`（morningSign 页 `onLoad` 的 `systemInfoStr`） */

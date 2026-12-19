@@ -859,7 +859,7 @@ async function runJob(id: string, opts: { waitSeconds: number; durationSeconds: 
     deviceProfileId: input.context.deviceProfileId,
   }
   const scoreRequest = buildScoreRequest(submitContext, { runType: input.context.runType })
-  const detailRequest = buildScoreDetailRequest(submitContext)
+  const detailRequest = buildScoreDetailRequest(submitContext, { runType: input.context.runType })
   const usedTime = usedTimeText(durationSeconds)
   logInfo('run', '等待结束，开始提交成绩（本轮由服务端发出，页面关掉也不影响）', {
     runId: id,

@@ -706,9 +706,9 @@ export function useDemoRunner(state: DemoStateApi, recordsApi: DemoRecordsApi) {
       token,
       scantronId,
       startMs: endedAtMs - durationSeconds * 1000,
-      endMs: endedAtMs,
-      deviceProfileId: getActiveDeviceProfileId(),
-    })
+        endMs: endedAtMs,
+        deviceProfileId: getActiveDeviceProfileId(),
+      }, { runType: submitRunType })
 
     /**
      * ⚠️ 自检只对**阳光跑**有意义（`evaluateRunAgainstTask` 检查的是"任务的里程/时长/拟合度约束"）。

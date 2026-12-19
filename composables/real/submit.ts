@@ -1311,7 +1311,7 @@ export function useMpRealSubmit() {
         scantronId: cur.scantronId,
         startMs: cur.startMs,
         endMs: cur.endMs,
-      }),
+      }, { runType: cur.runType === 1 ? 1 : 0 }),
       options,
     )
     // 只有"同一场次"才动那份欠账：用当前这一笔重发时，别去改另一笔的记账

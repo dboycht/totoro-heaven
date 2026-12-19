@@ -116,7 +116,7 @@ export interface MpRunBeginResponse extends MpResponse {
   scantronId?: string
 }
 
-/** sunRunExercises 入参（18 字段，实测真包逐字确认） */
+/** sunRunExercises 入参（正常 18 字段；v74 离场强停追加 forceStop/stopReason/offsiteDistance） */
 export interface MpScoreRequest {
   scantronId: string
   stuNumber: string
@@ -147,13 +147,95 @@ export interface MpScoreRequest {
   sunrunPathPointList: unknown[]
   /** 固定 '1' */
   flag: string
+  /** v74：离场强制结束标记（'1'）；正常跑不出现 */
+  forceStop?: string
+  stopReason?: string
+  offsiteDistance?: number
   [key: string]: unknown
 }
 
-/** sunRunExercisesDetail（轨迹明细）入参 —— 小程序只发这 3 个字段 */
+/** v74 MotionAnalyzer v3_obs 的单段遥测 */
+export interface MpMotionTelemetrySegment {
+  ts: number
+  dt: number
+  st: string
+  fg: number
+  ac: number
+  gc: number
+  ar: number
+  ap: number
+  av: number
+  gr: number
+  hz: number
+  sp: number
+  gd: number
+  gs: number
+  iv: number
+  avc: number
+  tg: string
+  [key: string]: unknown
+}
+
+/** v74 MotionAnalyzer v3_obs 汇总上报（挂在 sunRunExercisesDetail.motionTelemetry） */
+export interface MpMotionTelemetry {
+  algoVersion: string
+  runType: string
+  sensorStatus: string
+  accAvailable: boolean
+  gyroAvailable: boolean
+  deviceBrand: string
+  deviceModel: string
+  deviceSystem: string
+  wxVersion: string
+  durationSec: number
+  activeSensorSec: number
+  throttledSec: number
+  pausedSec: number
+  validSensorPct: number
+  totalAccPoints: number
+  totalGyroPoints: number
+  avgAccHz: number
+  avgGyroHz: number
+  accRmsAvg: number
+  accRmsP90: number
+  accVarAvg: number
+  gyroRmsAvg: number
+  cadenceSpmAvg: number
+  cadenceSpmMedian: number
+  estimatedSteps: number
+  gpsActiveDistM: number
+  gpsAvgSpeedKmh: number
+  gpsMaxSpeedKmh: number
+  stepStrideM: number
+  observedRiskScore: number
+  observedLabel: string
+  observedTags: string[]
+  segments: MpMotionTelemetrySegment[]
+  [key: string]: unknown
+}
+
+/** sunRunExercisesDetail 的点（v74 原始点带 accuracy，插值点可无；timestamp 两种都有） */
+export interface MpScoreDetailPoint {
+  latitude: number
+  longitude: number
+  time: string
+  timestamp?: number
+  accuracy?: number
+  [key: string]: unknown
+}
+
+/** sunRunExercisesDetail v74 主路径入参（含 motionTelemetry 与强停字段） */
 export interface MpScoreDetailRequest {
   /** 轨迹点：**必须带 `time`（HH:mm:ss）**，否则服务端判「GPS位置为空！」整条拒收（2026-09-16 查实） */
-  pointList: { latitude: number; longitude: number; time: string }[]
+  pointList: MpScoreDetailPoint[]
+  /** v74 MotionAnalyzer v3_obs 遥测；官方 stop 失败时为 null */
+  motionTelemetry: MpMotionTelemetry | null
+  /** API runType 字符串（"0" 阳光跑 / "1" 自由跑） */
+  runType: string
+  /** 正常 "0"；离场强制结束 "1" */
+  forceStop: string
+  stopReason: string
+  offsiteDistance: number
   scantronId: string
   token: string
   [key: string]: unknown
@@ -339,4 +421,3 @@ export const MP_WARN_TYPE = {
 
 /* ⚠️ 2026-09-19 删除**零引用**的 `MpTimestampParts`：真正在用的是 `utils/mp/runData.ts` 的
    `TimeFields`（提交时间字段由它产出）。两个同义类型并存只会让后来者挑错一个。 */
-

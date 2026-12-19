@@ -226,7 +226,8 @@ export function formatClock(ms: number): string {
  *     —— 即"点有，但服务端认为无效"，根因就是**点里没有 `time`**；
  *   - 现象：云端该条 `getSunrunArchDetail.pointList = null` → 详情页地图**没有轨迹**（真跑有 1121 个点）。
  *
- * 时间按「1 秒 1 点」均匀铺开（首点=起跑时刻，末点=结束时刻），与小程序 ~1Hz 的真实采样一致。
+ * 时间按「1 秒 1 点」均匀铺开（首点=起跑时刻，末点=结束时刻），与小程序 ~1Hz 的真实采样一致；
+ * v74 起同时带 `timestamp`（毫秒），与 `time` 同源（官方原始点/插值点均有，`accuracy` 仅原始点有）。
  */
 export interface PointTimeOptions {
   /**
@@ -247,17 +248,21 @@ export function withPointTimes<T extends { latitude: number; longitude: number }
   startMs: number,
   durationSeconds: number,
   options: PointTimeOptions = {},
-): (T & { time: string })[] {
+): (T & { time: string; timestamp: number })[] {
   const n = points.length
   if (!n) return []
   const span = Math.max(0, Math.round(durationSeconds))
 
   /** 旧的等分口径：`at_i = span·i/(n-1)`（**点数=时长+1 时就是严格 1 秒 1 点**） */
   const evenly = (i: number) => (n === 1 ? 0 : Math.round((span * i) / (n - 1)))
+  const stamped = <P extends T>(p: P, atSeconds: number): P & { time: string; timestamp: number } => {
+    const timestamp = startMs + atSeconds * 1000
+    return { ...p, time: formatClock(timestamp), timestamp }
+  }
 
   const threshold = Number(options.gapThresholdM ?? 8)
   if (!(threshold > 0) || !Number.isFinite(threshold) || n < 3 || !(span > 0)) {
-    return points.map((p, i) => ({ ...p, time: formatClock(startMs + evenly(i) * 1000) }))
+    return points.map((p, i) => stamped(p, evenly(i)))
   }
 
   /** ① 逐段距离（用来识别"真丢点"造成的长跳段） */
@@ -271,7 +276,7 @@ export function withPointTimes<T extends { latitude: number; longitude: number }
   const isGap = steps.map((d) => d > threshold)
   const gapCount = isGap.filter(Boolean).length
   if (!gapCount || !(total > 0)) {
-    return points.map((p, i) => ({ ...p, time: formatClock(startMs + evenly(i) * 1000) }))
+    return points.map((p, i) => stamped(p, evenly(i)))
   }
 
   /** ② 断点段按速度折算用时，其余段均分剩余时间（加起来仍等于 span） */
@@ -281,19 +286,19 @@ export function withPointTimes<T extends { latitude: number; longitude: number }
   for (let i = 0; i < steps.length; i++) if (isGap[i]) gapTime += steps[i]! / gapSpeed
   // 断点"太慢"会把整段时长吃光（平均速度估偏/点太少）⇒ 退回等分，绝不产出负的每段时长
   if (!(gapTime < span * 0.95)) {
-    return points.map((p, i) => ({ ...p, time: formatClock(startMs + evenly(i) * 1000) }))
+    return points.map((p, i) => stamped(p, evenly(i)))
   }
   const restCount = steps.length - gapCount
   const perStep = restCount > 0 ? (span - gapTime) / restCount : 0
 
   /** ③ 累计（浮点）→ 取整 → 夹到 [0, span]，末点强制等于起跑+时长 */
   let cursor = 0
-  const out: (T & { time: string })[] = [{ ...points[0]!, time: formatClock(startMs) }]
+  const out: (T & { time: string; timestamp: number })[] = [stamped(points[0]!, 0)]
   for (let i = 0; i < steps.length; i++) {
     cursor += isGap[i] ? steps[i]! / gapSpeed : perStep
     const at = Math.max(0, Math.min(span, Math.round(cursor)))
-    out.push({ ...points[i + 1]!, time: formatClock(startMs + at * 1000) })
+    out.push(stamped(points[i + 1]!, at))
   }
-  out[out.length - 1] = { ...points[n - 1]!, time: formatClock(startMs + span * 1000) }
+  out[out.length - 1] = stamped(points[n - 1]!, span)
   return out
 }

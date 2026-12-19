@@ -2,7 +2,7 @@
  * 设备画像（issue #21）—— 上报口径的唯一来源
  *
  * 守两件事：
- *   ① **三处字符串的拼接口径**（`getRunBegin` 三段式 / `sunRunExercises` 纯品牌 / 早操签到 `VX:` 形态）；
+ *   ① **三处字符串的拼接口径**（`getRunBegin` 三段式 / v74 `sunRunExercises` 三段式 / 早操签到 `VX:` 形态）；
  *   ② **画像本身不能自相矛盾**（UA 里的 `MicroMessenger/x.y.z` 必须等于 `wechatVersion`、
  *      `MiniProgramEnv/<平台>` 与 `platform` 一致、机型 + Build 号成对、绝不出现
  *      `google` / `mumu` / `virtual` 这类**会被厂商风控点名**的品牌/机型 —— 见
@@ -60,15 +60,15 @@ test('画像表：绝不出现会被厂商风控点名的品牌/机型（google 
   }
 })
 
-test('三处 phoneInfo 拼接口径：三段式 / 纯品牌 / 签到 VX 形态（逐字对齐厂商源码）', () => {
+test('三处 phoneInfo 拼接口径：三段式 / 三段式 / 签到 VX 形态（v74 起成绩也发三段式）', () => {
   const p = resolveDeviceProfile('android-xiaomi-14')
   assert.equal(phoneInfoBeginOf(p), 'Xiaomi&23127PN0CC&Android 14')
-  assert.equal(phoneInfoScoreOf(p), 'Xiaomi', 'sunRunExercises 只发品牌（源码 || 优先级 bug）')
+  assert.equal(phoneInfoScoreOf(p), 'Xiaomi&23127PN0CC&Android 14', 'v74 主跑步页 sunRunExercises 改为三段式')
   assert.equal(phoneInfoMornSignOf(p), 'Xiaomi/23127PN0CC/Android 14 VX:8.0.50')
   // Windows 真包口径：9-14 那笔被判「有效」的提交长这样，留作对照
   const win = resolveDeviceProfile('windows-pc-wechat')
   assert.equal(phoneInfoBeginOf(win), 'microsoft&microsoft&Windows 11 x64')
-  assert.equal(phoneInfoScoreOf(win), 'microsoft')
+  assert.equal(phoneInfoScoreOf(win), 'microsoft&microsoft&Windows 11 x64')
   assert.equal(phoneInfoMornSignOf(win), 'microsoft/microsoft/Windows 11 x64 VX:4.1.12.55')
 })
 
