@@ -55,8 +55,8 @@ export interface RealSubmitContext {
   durationSeconds: number
   /** 自算拟合度（0~1，服务端判定阈值来自 task.fitDegree） */
   fitDegree: number
-  /** 轨迹点（提交与轨迹明细都用它；accuracy 若来源带则原样保留） */
-  points: { latitude: number; longitude: number; accuracy?: number }[]
+  /** 轨迹点（v74 可选带完整 time/timestamp/accuracy；带了且合法则原样保留） */
+  points: { latitude: number; longitude: number; time?: string; timestamp?: number; accuracy?: number }[]
   /** 会话 token（header 与 body 各一份） */
   token: string
   /** getRunBegin 返回的会话 id */
@@ -191,13 +191,35 @@ export function buildScoreRequest(context: RealSubmitContext, options: ScorePayl
  *   `{ pointList, motionTelemetry, runType, forceStop, stopReason, offsiteDistance, scantronId, token }`。
  * 正常跑 `runType` 为 "0"（自由跑 "1"）、`forceStop:"0"`、`stopReason:""`、`offsiteDistance:0`；
  * 观测到官方无分析器/stop 失败时 `motionTelemetry` 会是 null。
- * 每个点必须带 `time:"HH:mm:ss"`（缺了服务端判「GPS位置为空！」），v74 另带 `timestamp`（毫秒）。
+ * 每个点必须带 `time`（缺了服务端判「GPS位置为空！」）；v74 的 `time` 是完整本地日期时间
+ * `"YYYY-MM-DD HH:mm:ss"`，另带 `timestamp`（毫秒）与 `accuracy`（米）。
  */
 export function buildScoreDetailRequest(
   context: RealSubmitContext,
   options: ScoreDetailPayloadOptions = {},
 ): MpScoreDetailRequest {
   const runType = options.runType ?? 0
+  const spanMs = Math.max(0, Math.round(context.durationSeconds)) * 1000
+  const timedBase = withPointTimes(context.points, context.startMs, context.durationSeconds)
+  // 调用方若已给 v74 完整 time/timestamp（如高保真轨迹生成器），保留其非均匀时间戳；否则用等分口径。
+  const keepInputTimes =
+    context.points.length === timedBase.length &&
+    context.points.length > 0 &&
+    context.points.every((p, i) => {
+      if (!Number.isFinite(p.timestamp) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(p.time ?? ''))) return false
+      if (p.timestamp! < context.startMs - 1500 || p.timestamp! > context.startMs + spanMs + 1500) return false
+      return i === 0 || p.timestamp! >= context.points[i - 1]!.timestamp!
+    })
+  const timedPoints = keepInputTimes
+    ? timedBase.map((p, i) => ({ ...p, time: context.points[i]!.time!, timestamp: context.points[i]!.timestamp! }))
+    : timedBase
+  const accuracySeed = (Math.floor(context.startMs) ^ Math.round(context.durationSeconds * 31)) >>> 0
+  const simulatedAccuracy = simulatePointAccuracies(timedPoints.length, accuracySeed)
+  const pointList: MpScoreDetailPoint[] = timedPoints.map((p, i) => {
+    const given = (p as { accuracy?: unknown }).accuracy
+    const accuracy = typeof given === 'number' && Number.isFinite(given) ? given : simulatedAccuracy[i]!
+    return { ...p, accuracy }
+  })
   let telemetry: MpMotionTelemetry | null
   if (options.motionTelemetry !== undefined) {
     telemetry = options.motionTelemetry
@@ -211,16 +233,9 @@ export function buildScoreDetailRequest(
       runType,
       startMs: context.startMs,
       profile,
+      points: pointList,
     })
   }
-  const timedPoints = withPointTimes(context.points, context.startMs, context.durationSeconds)
-  const accuracySeed = (Math.floor(context.startMs) ^ Math.round(context.durationSeconds * 31)) >>> 0
-  const simulatedAccuracy = simulatePointAccuracies(timedPoints.length, accuracySeed)
-  const pointList: MpScoreDetailPoint[] = timedPoints.map((p, i) => {
-    const given = (p as { accuracy?: unknown }).accuracy
-    const accuracy = typeof given === 'number' && Number.isFinite(given) ? given : simulatedAccuracy[i]!
-    return { ...p, accuracy }
-  })
   return {
     pointList,
     motionTelemetry: telemetry,

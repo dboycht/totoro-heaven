@@ -217,17 +217,25 @@ export function formatClock(ms: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
+/** 轨迹点 `time`：v74 官方 `getCurrentTime()` 返回完整本地日期时间（不是 HH:mm:ss） */
+export function formatPointDateTime(ms: number): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
 /**
- * 给轨迹点补上 `time`（`HH:mm:ss`）—— **服务端要求**，缺了会被判「GPS位置为空！」整条明细被拒。
+ * 给轨迹点补上 v74 的 `time`（`YYYY-MM-DD HH:mm:ss`）与 `timestamp`（毫秒）——
+ * 缺 time 会被判「GPS位置为空！」拒收；v74 `getCurrentTime()` 实测是完整日期时间，早期抓包误记为 HH:mm:ss。
  *
  * 依据（2026-09-16 查实）：
- *   - 小程序攒点时就带时间：`{latitude, longitude, time: this.getCurrentTime()}`（`HH:mm:ss`）；
+ *   - 小程序攒点时就带时间：`{latitude, longitude, time: this.getCurrentTime(), timestamp: o}`；
  *   - 我们 9-14 那次提交的抓包响应：`code:"1", message:"GPS位置为空！"`，而 `detailPointCount=1036`
  *     —— 即"点有，但服务端认为无效"，根因就是**点里没有 `time`**；
  *   - 现象：云端该条 `getSunrunArchDetail.pointList = null` → 详情页地图**没有轨迹**（真跑有 1121 个点）。
  *
  * 时间按「1 秒 1 点」均匀铺开（首点=起跑时刻，末点=结束时刻），与小程序 ~1Hz 的真实采样一致；
- * v74 起同时带 `timestamp`（毫秒），与 `time` 同源（官方原始点/插值点均有，`accuracy` 仅原始点有）。
+ * v74 同时带 `timestamp`（毫秒），与 `time` 同源（官方原始点/插值点均有，`accuracy` 仅原始点有）。
  */
 export interface PointTimeOptions {
   /**
@@ -257,7 +265,7 @@ export function withPointTimes<T extends { latitude: number; longitude: number }
   const evenly = (i: number) => (n === 1 ? 0 : Math.round((span * i) / (n - 1)))
   const stamped = <P extends T>(p: P, atSeconds: number): P & { time: string; timestamp: number } => {
     const timestamp = startMs + atSeconds * 1000
-    return { ...p, time: formatClock(timestamp), timestamp }
+    return { ...p, time: formatPointDateTime(timestamp), timestamp }
   }
 
   const threshold = Number(options.gapThresholdM ?? 8)

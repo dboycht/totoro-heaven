@@ -241,7 +241,7 @@ test('buildScoreRequest：纯函数 —— 同参数两次调用结果一致（�
   assert.deepEqual(a, b)
 })
 
-test('buildScoreDetailRequest：v74 字段齐全，且每个点都带 time（HH:mm:ss）与 timestamp', () => {
+test('buildScoreDetailRequest：v74 字段齐全，且每个点带完整 time / timestamp / accuracy', () => {
   const ctx = makeContext()
   const req = buildScoreDetailRequest(ctx)
   // 依据：v74 `uploadRunDetail` 发送 pointList/motionTelemetry/runType/forceStop/stopReason/offsiteDistance/scantronId/token
@@ -271,15 +271,15 @@ test('buildScoreDetailRequest：v74 字段齐全，且每个点都带 time（HH:
   assert.equal(req.scantronId, 'sunrunId202609142335')
   assert.equal(req.token, 'TESTTOKEN')
   assert.equal(req.pointList.length, points.length)
-  // ⚠️ 服务端要求点里有 time（缺了会回 `code:"1" GPS位置为空！` 整条拒收，见 ERROR.md E33）
+  // v74 官方 getCurrentTime() 是完整本地日期时间（不是 HH:mm:ss）；缺 time 仍会被服务端判 GPS 为空。
   for (const p of req.pointList) {
-    assert.match(p.time, /^\d{2}:\d{2}:\d{2}$/, `点的时间格式不对：${p.time}`)
+    assert.match(p.time, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, `点的时间格式不对：${p.time}`)
     assert.equal(typeof p.timestamp, 'number')
     assert.ok(typeof p.accuracy === 'number' && p.accuracy >= 5 && p.accuracy <= 30, `accuracy 应在 5~30m：${p.accuracy}`)
   }
   assert.equal(req.pointList[0]!.latitude, points[0]!.latitude)
-  assert.equal(req.pointList[0]!.time, '21:33:43', '首点=起跑时刻')
-  assert.equal(req.pointList[req.pointList.length - 1]!.time, '21:49:43', '末点=结束时刻（durationSeconds=960）')
+  assert.equal(req.pointList[0]!.time, '2026-09-14 21:33:43', '首点=起跑时刻（v74 完整日期时间）')
+  assert.equal(req.pointList[req.pointList.length - 1]!.time, '2026-09-14 21:49:43', '末点=结束时刻（durationSeconds=960）')
   assert.equal(req.pointList[0]!.timestamp, ctx.startMs)
   assert.equal(req.pointList[req.pointList.length - 1]!.timestamp, ctx.startMs + 960_000)
 })
@@ -307,6 +307,37 @@ test('buildScoreDetailRequest：runType / motionTelemetry / 离场强停字段�
     makeContext({ points: [{ ...points[0]!, accuracy: 12.3 }, points[1]!] }),
   )
   assert.equal(withGivenAccuracy.pointList[0]!.accuracy, 12.3, '源点自带 accuracy 时原样保留')
+})
+
+test('buildScoreDetailRequest：源点自带合法 v74 time/timestamp 时保留其非均匀时间戳，并用于遥测分桶', () => {
+  const start = new Date(2026, 11, 19, 19, 13, 37).getTime()
+  const startTime = '2026-12-19 19:13:37'
+  const t1 = '2026-12-19 19:13:38'
+  const t2 = '2026-12-19 19:13:40'
+  const t3 = '2026-12-19 19:13:43'
+  const t4 = '2026-12-19 19:13:47'
+  const t5 = '2026-12-19 19:13:52'
+  const t6 = '2026-12-19 19:13:58'
+  const t7 = '2026-12-19 19:14:05'
+  const rich = [
+    { latitude: 31.9, longitude: 119.1, time: startTime, timestamp: start },
+    { latitude: 31.90002, longitude: 119.1, time: t1, timestamp: start + 1043 },
+    { latitude: 31.90004, longitude: 119.1, time: t2, timestamp: start + 3217 },
+    { latitude: 31.90006, longitude: 119.1, time: t3, timestamp: start + 6004 },
+    { latitude: 31.90008, longitude: 119.1, time: t4, timestamp: start + 10005 },
+    { latitude: 31.90010, longitude: 119.1, time: t5, timestamp: start + 15008 },
+    { latitude: 31.90012, longitude: 119.1, time: t6, timestamp: start + 21006 },
+    { latitude: 31.90014, longitude: 119.1, time: t7, timestamp: start + 28000 },
+  ]
+  const req = buildScoreDetailRequest(makeContext({ startMs: start, endMs: start + 28000, durationSeconds: 28, points: rich, km: 0.02 }))
+  assert.equal(req.pointList[1]!.timestamp, start + 1043)
+  assert.equal(req.pointList[1]!.time, t1)
+  assert.equal(req.pointList.at(-1)!.timestamp, start + 28000)
+  const segTimes = req.motionTelemetry?.segments.map((seg) => seg.ts) ?? []
+  assert.equal(segTimes.length, 3)
+  assert.equal(segTimes[0], start)
+  assert.ok(segTimes[1]! >= start + 10000 && segTimes[1]! <= start + 10070)
+  assert.ok(segTimes[2]! > segTimes[1]! && segTimes[2]! < start + 28000)
 })
 
 test('buildScoreRequest：v74 离场强停才追加 3 字段，正常跑仍 18 字段', () => {

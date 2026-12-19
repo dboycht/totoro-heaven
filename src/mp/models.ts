@@ -214,7 +214,7 @@ export interface MpMotionTelemetry {
   [key: string]: unknown
 }
 
-/** sunRunExercisesDetail 的点（v74 原始点带 accuracy，插值点可无；timestamp 两种都有） */
+/** sunRunExercisesDetail 的点（v74：time 为完整本地日期时间，原始点带 accuracy，插值点可无） */
 export interface MpScoreDetailPoint {
   latitude: number
   longitude: number
@@ -226,7 +226,7 @@ export interface MpScoreDetailPoint {
 
 /** sunRunExercisesDetail v74 主路径入参（含 motionTelemetry 与强停字段） */
 export interface MpScoreDetailRequest {
-  /** 轨迹点：**必须带 `time`（HH:mm:ss）**，否则服务端判「GPS位置为空！」整条拒收（2026-09-16 查实） */
+  /** 轨迹点：必须带 time；v74 的 time 是 `"YYYY-MM-DD HH:mm:ss"`（早期抓包误记为 HH:mm:ss） */
   pointList: MpScoreDetailPoint[]
   /** v74 MotionAnalyzer v3_obs 遥测；官方 stop 失败时为 null */
   motionTelemetry: MpMotionTelemetry | null
