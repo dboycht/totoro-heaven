@@ -25,6 +25,7 @@ import {
   resolveDeviceProfile,
 } from './deviceProfile'
 import { buildRunStats, buildTimeFields, withPointTimes } from './runData'
+import { simulateMotionTelemetry } from './motionTelemetry'
 
 export interface RealSubmitContext {
   /** 学生档案（snCode / schoolCode） */
@@ -196,11 +197,26 @@ export function buildScoreDetailRequest(
   context: RealSubmitContext,
   options: ScoreDetailPayloadOptions = {},
 ): MpScoreDetailRequest {
-  const telemetry = options.motionTelemetry !== undefined ? options.motionTelemetry : (context.motionTelemetry ?? null)
+  const runType = options.runType ?? 0
+  let telemetry: MpMotionTelemetry | null
+  if (options.motionTelemetry !== undefined) {
+    telemetry = options.motionTelemetry
+  } else if (context.motionTelemetry !== undefined) {
+    telemetry = context.motionTelemetry
+  } else {
+    const profile = resolveDeviceProfile(context.deviceProfileId ?? getActiveDeviceProfileId())
+    telemetry = simulateMotionTelemetry({
+      km: context.km,
+      durationSeconds: context.durationSeconds,
+      runType,
+      startMs: context.startMs,
+      profile,
+    })
+  }
   return {
     pointList: withPointTimes(context.points, context.startMs, context.durationSeconds),
     motionTelemetry: telemetry,
-    runType: String(options.runType ?? 0),
+    runType: String(runType),
     forceStop: options.forceStop ? '1' : '0',
     stopReason: options.stopReason ?? '',
     offsiteDistance: distanceOrZero(options.offsiteDistance),

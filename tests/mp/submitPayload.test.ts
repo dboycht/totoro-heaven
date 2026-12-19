@@ -255,7 +255,15 @@ test('buildScoreDetailRequest：v74 字段齐全，且每个点都带 time（HH:
     'stopReason',
     'token',
   ])
-  assert.equal(req.motionTelemetry, null, '缺省无仿真遥测 ⇒ 官方 stop 失败/无分析器的 null 兜底')
+  assert.equal(req.motionTelemetry?.algoVersion, 'v3_obs', '缺省按 v74 v3_obs 仿真生成遥测')
+  assert.equal(req.motionTelemetry?.runType, '0')
+  assert.equal(req.motionTelemetry?.deviceBrand, profile.brand)
+  assert.equal(req.motionTelemetry?.deviceModel, profile.model)
+  assert.equal(req.motionTelemetry?.deviceSystem, profile.system)
+  assert.equal(req.motionTelemetry?.wxVersion, profile.wechatVersion)
+  assert.equal(req.motionTelemetry?.durationSec, 960)
+  assert.equal(req.motionTelemetry?.observedLabel, 'normal')
+  assert.ok((req.motionTelemetry?.segments.length ?? 0) > 0)
   assert.equal(req.runType, '0')
   assert.equal(req.forceStop, '0')
   assert.equal(req.stopReason, '')
@@ -289,6 +297,11 @@ test('buildScoreDetailRequest：runType / motionTelemetry / 离场强停字段�
   assert.equal(req.forceStop, '1')
   assert.equal(req.stopReason, '离场超限')
   assert.equal(req.offsiteDistance, 123.4)
+  assert.equal(
+    buildScoreDetailRequest(makeContext(), { motionTelemetry: null }).motionTelemetry,
+    null,
+    '显式 null 保留官方无分析器/对照实验口径',
+  )
 })
 
 test('buildScoreRequest：v74 离场强停才追加 3 字段，正常跑仍 18 字段', () => {
