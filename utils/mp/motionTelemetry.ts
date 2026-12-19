@@ -55,6 +55,12 @@ function createRng(seed: number): () => number {
   }
 }
 
+/** 确定性模拟轨迹点的 GPS accuracy（米，5~30）；用于官方原始点形态的 `pointList[].accuracy` */
+export function simulatePointAccuracies(count: number, seed: number): number[] {
+  const rng = createRng((seed ^ 0x9e3779b9) >>> 0)
+  return Array.from({ length: Math.max(0, count) }, () => round(5 + rng() * 25, 1))
+}
+
 /** 与官方 `_tagSegment` 同序（第一个命中即返回） */
 function tagSegment(s: {
   st: string

@@ -275,6 +275,7 @@ test('buildScoreDetailRequest：v74 字段齐全，且每个点都带 time（HH:
   for (const p of req.pointList) {
     assert.match(p.time, /^\d{2}:\d{2}:\d{2}$/, `点的时间格式不对：${p.time}`)
     assert.equal(typeof p.timestamp, 'number')
+    assert.ok(typeof p.accuracy === 'number' && p.accuracy >= 5 && p.accuracy <= 30, `accuracy 应在 5~30m：${p.accuracy}`)
   }
   assert.equal(req.pointList[0]!.latitude, points[0]!.latitude)
   assert.equal(req.pointList[0]!.time, '21:33:43', '首点=起跑时刻')
@@ -302,6 +303,10 @@ test('buildScoreDetailRequest：runType / motionTelemetry / 离场强停字段�
     null,
     '显式 null 保留官方无分析器/对照实验口径',
   )
+  const withGivenAccuracy = buildScoreDetailRequest(
+    makeContext({ points: [{ ...points[0]!, accuracy: 12.3 }, points[1]!] }),
+  )
+  assert.equal(withGivenAccuracy.pointList[0]!.accuracy, 12.3, '源点自带 accuracy 时原样保留')
 })
 
 test('buildScoreRequest：v74 离场强停才追加 3 字段，正常跑仍 18 字段', () => {

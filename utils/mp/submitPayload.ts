@@ -17,7 +17,7 @@
  *   原先写死 `4.1.12.55` / `microsoft&microsoft&Windows 11 x64`（PC 微信 9-14 真包），
  *   与"清晨户外用手机跑步"矛盾，且 UA（透传浏览器）与报文声称的设备互相打架。
  */
-import type { MpMotionTelemetry, MpRunLine, MpScoreDetailRequest, MpScoreRequest, MpSunrunTask } from '../../src/mp/types'
+import type { MpMotionTelemetry, MpRunLine, MpScoreDetailPoint, MpScoreDetailRequest, MpScoreRequest, MpSunrunTask } from '../../src/mp/types'
 import {
   getActiveDeviceProfileId,
   phoneInfoBeginOf,
@@ -25,7 +25,7 @@ import {
   resolveDeviceProfile,
 } from './deviceProfile'
 import { buildRunStats, buildTimeFields, withPointTimes } from './runData'
-import { simulateMotionTelemetry } from './motionTelemetry'
+import { simulateMotionTelemetry, simulatePointAccuracies } from './motionTelemetry'
 
 export interface RealSubmitContext {
   /** 学生档案（snCode / schoolCode） */
@@ -213,8 +213,16 @@ export function buildScoreDetailRequest(
       profile,
     })
   }
+  const timedPoints = withPointTimes(context.points, context.startMs, context.durationSeconds)
+  const accuracySeed = (Math.floor(context.startMs) ^ Math.round(context.durationSeconds * 31)) >>> 0
+  const simulatedAccuracy = simulatePointAccuracies(timedPoints.length, accuracySeed)
+  const pointList: MpScoreDetailPoint[] = timedPoints.map((p, i) => {
+    const given = (p as { accuracy?: unknown }).accuracy
+    const accuracy = typeof given === 'number' && Number.isFinite(given) ? given : simulatedAccuracy[i]!
+    return { ...p, accuracy }
+  })
   return {
-    pointList: withPointTimes(context.points, context.startMs, context.durationSeconds),
+    pointList,
     motionTelemetry: telemetry,
     runType: String(runType),
     forceStop: options.forceStop ? '1' : '0',
